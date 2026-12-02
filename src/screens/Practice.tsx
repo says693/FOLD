@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Layers } from 'lucide-react';
 
 import { ClozeText } from '@/components/ClozeText';
@@ -34,12 +34,23 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const [recall, setRecall] = useState('');
   const [mastered, setMastered] = useState(0);
   const [requeued, setRequeued] = useState(0);
+  const [missedCardIds, setMissedCardIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    setKind(scope?.kind ?? 'all');
+    setSourceId(scope?.sourceId ?? '');
+    setTag(scope?.tag ?? '');
+    setShuffle(Boolean(scope?.shuffle));
+  }, [scope?.kind, scope?.sourceId, scope?.tag, scope?.shuffle]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setMissedCardIds([]);
+    touchStart.current = null;
     try {
       const [insights, tags, rows] = await Promise.all([
         appService.learningInsights(),
@@ -70,6 +81,8 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   useEffect(() => () => stopSpeaking(), [currentCard?.cardId, index, currentScope]);
 
   const answerCurrent = useCallback(() => {
+    if (!currentCard) return;
+    touchStart.current = null;
     if (!revealed) {
       setRevealed(true);
       return;
@@ -78,10 +91,12 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     setIndex((value) => value + 1);
     setRevealed(false);
     setRecall('');
-  }, [revealed]);
+  }, [currentCard, revealed]);
 
   const requeueCurrent = useCallback(() => {
     if (!revealed || !currentCard) return;
+    touchStart.current = null;
+    setMissedCardIds((ids) => ids.includes(currentCard.cardId) ? ids : [...ids, currentCard.cardId]);
     setCards((queue) => [...queue, currentCard]);
     setRequeued((count) => count + 1);
     setIndex((value) => value + 1);
@@ -111,6 +126,25 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
 
   function restart() {
     void load();
+  }
+
+  function redrillMissed() {
+    const remaining = new Set(missedCardIds);
+    const missedCards = cards.filter((card) => {
+      if (!remaining.has(card.cardId)) return false;
+      remaining.delete(card.cardId);
+      return true;
+    });
+    if (missedCards.length === 0) return;
+    // A36: a focused cram round only changes the in-memory queue.
+    setCards(missedCards);
+    setIndex(0);
+    setMastered(0);
+    setRequeued(0);
+    setRevealed(false);
+    setRecall('');
+    setMissedCardIds([]);
+    touchStart.current = null;
   }
 
   return (
@@ -157,11 +191,39 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
             <p>已练习 {practicedCount} 题 · 已掌握 {mastered} 题 · 再练一遍 {requeued} 题</p>
             <div className="practice-controls">
               <button type="button" className="btn btn-primary" onClick={restart}>再来一轮</button>
+              {missedCardIds.length > 0 ? (
+                <button type="button" className="btn btn-ghost" onClick={redrillMissed}>只重刷本轮未掌握 ({missedCardIds.length})</button>
+              ) : null}
               <button type="button" className="btn btn-ghost" onClick={() => navigate({ name: 'today' })}>回到今日</button>
             </div>
           </div>
         ) : currentCard ? (
-          <article className="practice-card">
+          <article
+            className="practice-card"
+            onTouchStart={(event) => {
+              const target = event.target;
+              const touch = event.touches[0];
+              if (!revealed || event.touches.length !== 1 || !touch ||
+                (target instanceof Element && target.closest('button, input, textarea, select, a, [contenteditable]'))) {
+                touchStart.current = null;
+                return;
+              }
+              touchStart.current = { x: touch.clientX, y: touch.clientY };
+            }}
+            onTouchCancel={() => { touchStart.current = null; }}
+            onTouchEnd={(event) => {
+              const start = touchStart.current;
+              touchStart.current = null;
+              const touch = event.changedTouches[0];
+              if (!revealed || !start || !touch || event.touches.length > 0 || document.querySelector('[role="dialog"]')) return;
+              const dx = touch.clientX - start.x;
+              const dy = touch.clientY - start.y;
+              if (Math.abs(dx) >= 72 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                if (dx > 0) answerCurrent();
+                else requeueCurrent();
+              }
+            }}
+          >
             <div className="practice-card-meta">
               <strong>{currentCard.conceptName}</strong>
               {currentCard.sourceTitle ? <span className="chip chip-plain">{currentCard.sourceTitle}</span> : null}
@@ -173,7 +235,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
                 : currentCard.question}
             </div>
             <div className="practice-speech-row">
-              <SpeakButton text={currentCard.question} clozeMasked={!revealed} label="朗读题目" />
+              <SpeakButton key={`${currentCard.cardId}:${index}`} text={currentCard.question} clozeMasked={!revealed} label="朗读题目" />
             </div>
             {currentCard.tags?.length ? (
               <div className="detail-tags-row practice-tags">
@@ -201,6 +263,8 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
                 <button type="button" className="btn btn-primary" onClick={() => setRevealed(true)}>显示参考答案 <kbd>Space</kbd></button>
               </div>
             )}
+            <p className="practice-swipe-hint">揭示后可右滑已掌握 / 左滑再练一遍</p>
+            <p className="practice-kbd-hint">快捷键：空格揭示 · 1 已掌握 · 2 再练一遍</p>
           </article>
         ) : null}
       </div>

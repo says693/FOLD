@@ -22,6 +22,7 @@ import { DeepSeekGuide } from '@/components/DeepSeekGuide';
 import { StudyPackModal } from '@/components/StudyPackModal';
 import { Spinner } from '@/components/ui';
 import { CUSTOM_MATERIAL_LIMIT as CUSTOM_LIMIT } from '@/domain/study-catalog';
+import { cleanStudyText } from '@/domain/text-cleaner';
 import type { GuidedRun, GuidedSource } from '@/domain/types';
 import { normalizeError, type NormalizedError } from '@/lib/errors';
 import { appService } from '@/services/app-service';
@@ -588,6 +589,17 @@ export function OnboardingScreen() {
                       onClick={() => customFileInput.current?.click()}
                     >
                       上传 .txt / .md 文件
+                    </button>
+                    <button
+                      className="btn btn-ghost"
+                      type="button"
+                      disabled={!customText.trim() || busy}
+                      onClick={() => {
+                        const cleaned = cleanStudyText(customText).cleaned;
+                        setCustomText(Array.from(cleaned).slice(0, CUSTOM_LIMIT).join(''));
+                      }}
+                    >
+                      智能整理排版
                     </button>
                   </div>
                   <div className="guided-templates" role="group" aria-label="选择入门笔记模板">

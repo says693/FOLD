@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader';
 import { BrandMark } from '@/components/BrandMark';
 import { CloudConsent } from '@/components/CloudConsent';
+import { CommandPalette } from '@/components/CommandPalette';
 import { ShortcutModal } from '@/components/ShortcutModal';
 import { ToastStack } from '@/components/ToastStack';
 import { CardDetailScreen } from '@/screens/CardDetail';
@@ -26,6 +27,7 @@ export default function App() {
   const view = useApp((state) => state.view);
   const init = useApp((state) => state.init);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
 
   useEffect(() => {
@@ -34,10 +36,18 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteOpen((open) => !open);
+        return;
+      }
+
       if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) {
         const focused = document.activeElement;
         if (
           event.repeat ||
+          paletteOpen ||
           (focused instanceof HTMLElement &&
             (focused.matches('input, textarea, select') || focused.isContentEditable))
         ) {
@@ -77,9 +87,14 @@ export default function App() {
         store.navigate({ name: 'settings', section: 'model' });
       }
     };
+    const openPalette = () => setPaletteOpen(true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [closeShortcuts, fatalError, ready, shortcutsOpen]);
+    window.addEventListener('fold:open-command-palette', openPalette);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('fold:open-command-palette', openPalette);
+    };
+  }, [closeShortcuts, fatalError, paletteOpen, ready, shortcutsOpen]);
 
   if (!ready) {
     return (
@@ -164,6 +179,14 @@ export default function App() {
       </div>
       <CloudConsent />
       <ShortcutModal open={shortcutsOpen} onClose={closeShortcuts} />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onOpenShortcuts={() => {
+          setPaletteOpen(false);
+          setShortcutsOpen(true);
+        }}
+      />
       <ToastStack />
     </div>
   );

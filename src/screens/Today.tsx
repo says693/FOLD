@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import type { BlockedConcept, LearningInsights, QueuePreview } from '@/domain/types';
+import { exportStudyDigestMarkdown } from '@/domain/study-digest';
 import { BeginnerGuideCard } from '@/components/BeginnerGuideCard';
 import { ExamGoalCard } from '@/components/ExamGoalCard';
 import { FocusTimerPill } from '@/components/FocusTimerPill';
@@ -26,6 +27,8 @@ import {
   weekdayCN,
 } from '@/lib/format';
 import { appService } from '@/services/app-service';
+import { downloadText } from '@/services/files';
+import { normalizeError } from '@/lib/errors';
 import { useApp } from '@/store';
 
 function Seal({ due, served }: { due: number; served: number }) {
@@ -66,6 +69,7 @@ export function TodayScreen() {
   const settings = useApp((state) => state.settings);
   const navigate = useApp((state) => state.navigate);
   const refreshAll = useApp((state) => state.refreshAll);
+  const toast = useApp((state) => state.toast);
   const [preview, setPreview] = useState<QueuePreview | null>(null);
   const [insights, setInsights] = useState<LearningInsights | null>(null);
   const loadRevision = useRef(0);
@@ -108,6 +112,30 @@ export function TodayScreen() {
   const weekTotal = week.reduce((sum, day) => sum + day.reviews, 0);
   const blocked: BlockedConcept[] = preview?.blocked ?? [];
   const date = overview?.localDate;
+
+  async function exportDigest() {
+    if (!insights) return;
+    try {
+      const mistakes = await appService.listMistakes();
+      const markdown = exportStudyDigestMarkdown({
+        localDate: insights.localDate,
+        streak: overview?.streakDays ?? 0,
+        completedToday: completed,
+        insights,
+        week,
+        mistakes,
+      });
+      const downloaded = downloadText(
+        `fold-digest-${insights.localDate}.md`,
+        markdown,
+        'text/markdown;charset=utf-8',
+      );
+      if (downloaded) toast('success', '学习周报已导出', 'Markdown 文件已下载。');
+      else toast('error', '学习周报导出失败', '当前环境无法下载文件。');
+    } catch (error) {
+      toast('error', '学习周报导出失败', normalizeError(error).message);
+    }
+  }
 
   let heroTitle;
   let heroSub;
@@ -437,6 +465,7 @@ export function TodayScreen() {
               onPractice={(scope) => navigate({ name: 'practice', scope })}
               onOpenCards={(status) => navigate({ name: 'cards', status })}
               onOpenMistakes={() => navigate({ name: 'mistakes' })}
+              onExportDigest={exportDigest}
             />
           ) : null}
           {insights ? (

@@ -144,6 +144,15 @@ export function AppHeader() {
             )}
             <span>{theme === 'ink' ? '纸色' : '墨色'}</span>
           </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-label="打开命令面板"
+            title="全局命令与搜索 (Ctrl/⌘ + K)"
+            onClick={() => window.dispatchEvent(new CustomEvent('fold:open-command-palette'))}
+          >
+            ⌘K
+          </button>
         </div>
       </div>
     </header>

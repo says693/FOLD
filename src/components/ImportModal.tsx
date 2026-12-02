@@ -3,6 +3,8 @@ import { FileText, FileUp, Upload } from 'lucide-react';
 
 import { Modal } from '@/components/Modal';
 import { Spinner } from '@/components/ui';
+import { cleanStudyText, htmlToCleanMarkdown } from '@/domain/text-cleaner';
+import type { CleanTextResult } from '@/domain/text-cleaner';
 import type { SourceDetail, SourceSummary } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { appService } from '@/services/app-service';
@@ -31,6 +33,8 @@ export function ImportModal({
   const [fileName, setFileName] = useState<string | null>(null);
   const [kind, setKind] = useState('txt');
   const [busy, setBusy] = useState(false);
+  const [autoConvertHtml, setAutoConvertHtml] = useState(true);
+  const [cleanerStats, setCleanerStats] = useState<CleanTextResult['stats'] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
@@ -40,6 +44,7 @@ export function ImportModal({
     if (!open) return;
     setTitle(replaceSource?.title ?? '');
     setText('');
+    setCleanerStats(null);
     setLabel('');
     setNote('');
     setFileName(null);
@@ -58,6 +63,7 @@ export function ImportModal({
         return;
       }
       setText(content);
+      setCleanerStats(null);
       setFileName(file.name);
       const extension = file.name.split('.').pop()?.toLowerCase();
       setKind(extension === 'md' || extension === 'markdown' ? 'md' : 'txt');
@@ -210,21 +216,73 @@ export function ImportModal({
         </label>
       </div>
 
-      <label className="field">
+      <div className="field">
         <span className="field-label">
           <span>正文</span>
           <span className="tiny faint">
             {text.length.toLocaleString('zh-CN')} 字符 · 空行分段会被识别为可引用片段
           </span>
         </span>
+        <div className="cleaner-bar">
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={!text.trim() || busy}
+            onClick={() => {
+              const result = cleanStudyText(text);
+              setText(result.cleaned);
+              setCleanerStats(result.stats);
+              setFileName(null);
+            }}
+          >
+            智能清洗排版
+          </button>
+          <label>
+            <input
+              type="checkbox"
+              checked={autoConvertHtml}
+              onChange={(event) => setAutoConvertHtml(event.target.checked)}
+            />
+            粘贴网页自动转 Markdown
+          </label>
+          {cleanerStats ? (
+            <span className="cleaner-stats">
+              已合并 {cleanerStats.mergedParagraphs} 处断行 · 移除 {cleanerStats.removedLines} 条噪音行 · 清理 {cleanerStats.removedCitations} 处引用标号
+            </span>
+          ) : null}
+        </div>
         <textarea
           ref={bodyRef}
           className="textarea"
+          aria-label="正文"
           style={{ minHeight: 180 }}
           value={text}
           onChange={(event) => {
             setText(event.target.value);
             setFileName(null);
+            setCleanerStats(null);
+          }}
+          onPaste={(event) => {
+            if (!autoConvertHtml) return;
+            const html = event.clipboardData.getData('text/html');
+            const plain = event.clipboardData.getData('text/plain');
+            if (
+              !/<(h[1-6]|p|li|blockquote|article|section|pre)\b/i.test(html) ||
+              /^\s*(?:#{1,6}\s|[-*+]\s+)/m.test(plain)
+            ) return;
+            const markdown = htmlToCleanMarkdown(html);
+            if (!markdown) return;
+            event.preventDefault();
+            const textarea = event.currentTarget;
+            const start = textarea.selectionStart;
+            const end = textarea.selectionEnd;
+            const updated = `${text.slice(0, start)}${markdown}${text.slice(end)}`;
+            setText(updated);
+            setFileName(null);
+            setCleanerStats(null);
+            window.requestAnimationFrame(() => {
+              textarea.setSelectionRange(start + markdown.length, start + markdown.length);
+            });
           }}
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -234,7 +292,7 @@ export function ImportModal({
           }}
           placeholder="把原文粘贴在这里。折页会保留逐字偏移量，选中的句子以后还能原样定位。"
         />
-      </label>
+      </div>
 
       {replaceSource ? (
         <div className="settings-note">

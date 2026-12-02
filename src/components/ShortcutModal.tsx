@@ -4,6 +4,7 @@ const shortcutGroups = [
   {
     title: '全局导航',
     shortcuts: [
+      { keys: 'Ctrl / ⌘ + K', description: '打开全局命令与搜索面板' },
       { keys: 'Ctrl / ⌘ + 1..6', description: '切换今日、学习、书架、卡片、复习和设置' },
       { keys: '?', description: '打开或关闭快捷键帮助' },
       { keys: 'Esc', description: '关闭弹窗' },

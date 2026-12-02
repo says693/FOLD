@@ -15,6 +15,14 @@ import { ImportModal } from '@/components/ImportModal';
 import { Modal } from '@/components/Modal';
 import { SpeakButton } from '@/components/SpeakButton';
 import { ErrorState, Field, Loading, Spinner } from '@/components/ui';
+import {
+  extractReaderToc,
+  loadReaderFontSize,
+  loadReaderProgress,
+  saveReaderFontSize,
+  saveReaderProgress,
+  type ReaderFontSize,
+} from '@/domain/reader-toc';
 import { contentHashShort, sourceKicker, splitSourceBlocks } from '@/domain/source';
 import type { SourceAnnotation, SourceDetail } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
@@ -56,9 +64,27 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
   const [extracting, setExtracting] = useState(false);
   const [draftBanner, setDraftBanner] = useState(false);
   const [marked, setMarked] = useState<{ start: number; end: number } | null>(null);
+  const [fontSize, setFontSize] = useState<ReaderFontSize>(() => loadReaderFontSize());
+  const [readProgress, setReadProgress] = useState(() => loadReaderProgress(sourceId));
+  const scrollRef = useRef<HTMLElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const lastScrollTop = useRef(0);
+  const progressTimer = useRef<number | null>(null);
+  const pendingProgress = useRef<{ sourceId: string; ratio: number } | null>(null);
+
+  useEffect(() => {
+    setReadProgress(loadReaderProgress(sourceId));
+    lastScrollTop.current = 0;
+    return () => {
+      if (progressTimer.current !== null) window.clearTimeout(progressTimer.current);
+      progressTimer.current = null;
+      if (pendingProgress.current) {
+        saveReaderProgress(pendingProgress.current.sourceId, pendingProgress.current.ratio);
+        pendingProgress.current = null;
+      }
+    };
+  }, [sourceId]);
 
   useEffect(() => {
     setActiveRevisionId(revisionId);
@@ -97,10 +123,32 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
     };
   }, [sourceId, activeRevisionId]);
 
-  const blocks = useMemo(
-    () => (detail ? splitSourceBlocks(detail.revision.content) : []),
-    [detail],
-  );
+  const blocks = useMemo(() => {
+    if (!detail) return [];
+    const content = detail.revision.content;
+    return splitSourceBlocks(content).map((block) => {
+      if (!block.isHeading) return block;
+      // The splitter removes Markdown markers; keep their level as display metadata only.
+      const lineStart = content.lastIndexOf('\n', block.start - 1) + 1;
+      const level = /^\s*(#{1,6})\s+/.exec(content.slice(lineStart, block.start))?.[1].length ?? 1;
+      return { ...block, level };
+    });
+  }, [detail]);
+  const toc = useMemo(() => extractReaderToc(blocks), [blocks]);
+
+  useEffect(() => {
+    if (!detail || detail.source.id !== sourceId || focusRange) return;
+    const savedProgress = loadReaderProgress(sourceId);
+    const frame = window.requestAnimationFrame(() => {
+      const container = scrollRef.current;
+      if (!container) return;
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+      container.scrollTop = savedProgress > 0.02 ? savedProgress * maxScroll : 0;
+      lastScrollTop.current = container.scrollTop;
+      setReadProgress(maxScroll > 0 ? container.scrollTop / maxScroll : 0);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [detail, sourceId, focusRange]);
 
   useEffect(() => {
     if (!detail || !focusRange) return;
@@ -263,6 +311,22 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
     setMarginDrawerOpen(false);
   }
 
+  function changeFontSize(direction: -1 | 1) {
+    const sizes: ReaderFontSize[] = [14, 16, 18];
+    const next = sizes[Math.max(0, Math.min(sizes.length - 1, sizes.indexOf(fontSize) + direction))];
+    setFontSize(next);
+    saveReaderFontSize(next);
+  }
+
+  function focusTocBlock(blockIndex: number) {
+    const block = articleRef.current?.querySelector<HTMLElement>(`[data-block-index="${blockIndex}"]`);
+    block?.scrollIntoView({
+      block: 'start',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+    setMarginDrawerOpen(false);
+  }
+
   if (loading && !detail) {
     return (
       <div className="reader-screen">
@@ -306,8 +370,14 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
           </div>
         </div>
         <div className="reader-toolbar-actions">
+          <div className="reader-font-controls" role="group" aria-label="正文字号">
+            <button type="button" aria-label="减小字号" disabled={fontSize === 14} onClick={() => changeFontSize(-1)}>A-</button>
+            <span aria-live="polite">{fontSize}px</span>
+            <button type="button" aria-label="增大字号" disabled={fontSize === 18} onClick={() => changeFontSize(1)}>A+</button>
+          </div>
           <span className="reader-speech-action" onMouseDown={(event) => event.preventDefault()}>
             <SpeakButton
+              key={`${detail.source.id}:${detail.revision.id}`}
               text={selection?.exact || detail.revision.content.slice(0, 1200)}
               label={selection?.exact ? '朗读选中文本' : '朗读正文'}
             />
@@ -319,7 +389,7 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
             onClick={() => setMarginDrawerOpen((open) => !open)}
           >
             <Highlighter size={13} aria-hidden="true" />
-            折痕 ({marginRows.length})
+            目录 / 折痕 ({marginRows.length})
           </button>
           <button
             type="button"
@@ -351,92 +421,113 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
       </div>
 
       <div className="reader-layout">
-        <main
-          className="reader-main"
-          onScroll={(event) => {
-            const top = event.currentTarget.scrollTop;
-            if (Math.abs(top - lastScrollTop.current) > 36) {
-              setSelection(null);
-            }
-            lastScrollTop.current = top;
-          }}
-        >
-          {draftBanner ? (
-            <div className="settings-note" role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <span>草稿卡已创建，可以前往卡片库检查并收下。</span>
-              <span style={{ display: 'flex', gap: 6 }}>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate({ name: 'cards', status: 'draft' })}>去卡片库查看草稿</button>
-                <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setDraftBanner(false)}><X size={13} /></button>
-              </span>
-            </div>
-          ) : null}
-          <article className="reader-sheet" ref={articleRef}>
-            <div className="reader-kicker">
-              <span>{sourceKicker(source.origin)}</span>
-              <span>
-                {formatDateCN(source.createdAt)} ·{' '}
-                {revision.label ?? `版本 ${revision.revisionNo}`}
-              </span>
-            </div>
-            <h1 className="reader-title">{source.title}</h1>
-            <div className="reader-byline">
-              <span>{trustLabel(source.trustTier)}</span>
-              {source.origin === 'external' ? (
-                <>
-                  <span className="dot-sep" />
-                  <span>来源未提供</span>
-                </>
-              ) : null}
-              <span className="dot-sep" />
-              <span>{detail.chunks.length} 个片段</span>
-              <span className="dot-sep" />
-              <span>{revision.content.length.toLocaleString('zh-CN')} 字符</span>
-              <span className="dot-sep" />
-              <span>SHA {contentHashShort(revision.contentHash)}</span>
-              <span className="dot-sep" />
-              <span>{marginRows.length} 处折痕</span>
-            </div>
+        <div className="reader-pane">
+          <div className="reader-progress-track" role="progressbar" aria-label="阅读进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(readProgress * 100)}>
+            <div className="reader-progress-fill" style={{ width: `${Math.round(readProgress * 100)}%` }} />
+          </div>
+          <main
+            ref={scrollRef}
+            className="reader-main"
+            onScroll={(event) => {
+              const container = event.currentTarget;
+              const top = container.scrollTop;
+              if (Math.abs(top - lastScrollTop.current) > 36) {
+                setSelection(null);
+              }
+              lastScrollTop.current = top;
+              if (loading || detail.source.id !== sourceId) return;
+              const maxScroll = container.scrollHeight - container.clientHeight;
+              const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, top / maxScroll)) : 0;
+              setReadProgress(ratio);
+              pendingProgress.current = { sourceId, ratio };
+              if (progressTimer.current !== null) window.clearTimeout(progressTimer.current);
+              progressTimer.current = window.setTimeout(() => {
+                if (pendingProgress.current) {
+                  saveReaderProgress(pendingProgress.current.sourceId, pendingProgress.current.ratio);
+                  pendingProgress.current = null;
+                }
+                progressTimer.current = null;
+              }, 180);
+            }}
+          >
+            {draftBanner ? (
+              <div className="settings-note" role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span>草稿卡已创建，可以前往卡片库检查并收下。</span>
+                <span style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate({ name: 'cards', status: 'draft' })}>去卡片库查看草稿</button>
+                  <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setDraftBanner(false)}><X size={13} /></button>
+                </span>
+              </div>
+            ) : null}
+            <article className="reader-sheet" ref={articleRef}>
+              <div className="reader-kicker">
+                <span>{sourceKicker(source.origin)}</span>
+                <span>
+                  {formatDateCN(source.createdAt)} ·{' '}
+                  {revision.label ?? `版本 ${revision.revisionNo}`}
+                </span>
+              </div>
+              <h1 className="reader-title">{source.title}</h1>
+              <div className="reader-byline">
+                <span>{trustLabel(source.trustTier)}</span>
+                {source.origin === 'external' ? (
+                  <>
+                    <span className="dot-sep" />
+                    <span>来源未提供</span>
+                  </>
+                ) : null}
+                <span className="dot-sep" />
+                <span>{detail.chunks.length} 个片段</span>
+                <span className="dot-sep" />
+                <span>{revision.content.length.toLocaleString('zh-CN')} 字符</span>
+                <span className="dot-sep" />
+                <span>SHA {contentHashShort(revision.contentHash)}</span>
+                <span className="dot-sep" />
+                <span>{marginRows.length} 处折痕</span>
+              </div>
 
-            <div className="reader-body">
-              {blocks.map((block) => {
-                const annotated = marginRows.some(
-                  (annotation) =>
-                    block.start <= annotation.endUtf16 && block.end >= annotation.startUtf16,
-                );
-                const isMarked = Boolean(
-                  marked && block.start <= marked.end && block.end >= marked.start,
-                );
-                return (
-                  <div
-                    key={`${block.start}-${block.ordinal}`}
-                    className={`${block.isHeading ? 'reader-heading' : 'reader-block'}${
-                      annotated ? ' is-annotated' : ''
-                    }`}
-                    data-start={block.start}
-                    data-end={block.end}
-                    data-heading={block.heading ?? ''}
-                    data-locator={block.locator}
-                    data-ordinal={
-                      block.isHeading ? undefined : String(block.ordinal).padStart(2, '0')
-                    }
-                    data-marked={isMarked ? 'true' : 'false'}
-                  >
-                    {block.text}
-                  </div>
-                );
-              })}
-            </div>
+              <div className="reader-body" style={{ fontSize }}>
+                {blocks.map((block, index) => {
+                  const annotated = marginRows.some(
+                    (annotation) =>
+                      block.start <= annotation.endUtf16 && block.end >= annotation.startUtf16,
+                  );
+                  const isMarked = Boolean(
+                    marked && block.start <= marked.end && block.end >= marked.start,
+                  );
+                  return (
+                    <div
+                      key={`${block.start}-${block.ordinal}`}
+                      className={`${block.isHeading ? 'reader-heading' : 'reader-block'}${
+                        annotated ? ' is-annotated' : ''
+                      }`}
+                      data-start={block.start}
+                      data-block-index={index}
+                      data-end={block.end}
+                      data-heading={block.heading ?? ''}
+                      data-locator={block.locator}
+                      data-ordinal={
+                        block.isHeading ? undefined : String(block.ordinal).padStart(2, '0')
+                      }
+                      data-marked={isMarked ? 'true' : 'false'}
+                    >
+                      {block.text}
+                    </div>
+                  );
+                })}
+              </div>
 
-            {source.note ? <div className="reader-source-note">{source.note}</div> : null}
+              {source.note ? <div className="reader-source-note">{source.note}</div> : null}
 
-            <div className="reader-foot">
-              这份材料保存于 {formatDateCN(revision.createdAt)} · 当前版本 R{revision.revisionNo} ·{' '}
-              {revision.content.length.toLocaleString('zh-CN')} 字符
-              <br />
-              选中任意一段原文，可以开一个临时分叉或直接建卡。折页只保存逐字偏移，不改写原文。
-            </div>
-          </article>
-        </main>
+              <div className="reader-foot">
+                这份材料保存于 {formatDateCN(revision.createdAt)} · 当前版本 R{revision.revisionNo} ·{' '}
+                {revision.content.length.toLocaleString('zh-CN')} 字符
+                <br />
+                选中任意一段原文，可以开一个临时分叉或直接建卡。折页只保存逐字偏移，不改写原文。
+              </div>
+            </article>
+          </main>
+        </div>
 
         {marginDrawerOpen ? (
           <div
@@ -466,6 +557,22 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
               </button>
             </div>
           </div>
+
+          {toc.length > 0 ? (
+            <nav className="reader-toc" aria-label="文章目录">
+              <div className="eyebrow">文章目录</div>
+              {toc.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`reader-toc-item${item.level > 1 ? ` reader-toc-l${item.level}` : ''}`}
+                  onClick={() => focusTocBlock(item.blockIndex)}
+                >
+                  {item.title}
+                </button>
+              ))}
+            </nav>
+          ) : null}
 
           {marginRows.length === 0 ? (
             <div className="margin-empty">

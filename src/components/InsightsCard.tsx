@@ -5,18 +5,21 @@ export function InsightsCard({
   onPractice,
   onOpenCards,
   onOpenMistakes,
+  onExportDigest,
 }: {
   insights: LearningInsights;
   onPractice: (scope: PracticeScope) => void;
   onOpenCards: (status?: string) => void;
   onOpenMistakes?: () => void;
+  onExportDigest?: () => void | Promise<void>;
 }) {
   if (
     insights.activeCardCount === 0 &&
     insights.draftCount === 0 &&
     insights.pausedCount === 0 &&
     insights.heatmap.length === 0 &&
-    insights.mistakeCount === 0
+    insights.mistakeCount === 0 &&
+    !onExportDigest
   ) {
     return null;
   }
@@ -143,6 +146,11 @@ export function InsightsCard({
         {insights.mistakeCount > 0 && onOpenMistakes ? (
           <button type="button" className="btn btn-ghost" onClick={onOpenMistakes}>
             错题本 ({insights.mistakeCount})
+          </button>
+        ) : null}
+        {onExportDigest ? (
+          <button type="button" className="btn btn-ghost" onClick={() => void onExportDigest()}>
+            导出学习周报 (.md)
           </button>
         ) : null}
       </div>
