@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send, Sparkles } from 'lucide-react';
+import { Send, Sparkles, Square } from 'lucide-react';
 
 import { Spinner } from '@/components/ui';
-import { isTauri } from '@/lib/bridge';
-import type { ModelStatus } from '@/types';
+import type { ModelStatus } from '@/domain/types';
 
 interface ComposerProps {
   value: string;
   onChange: (value: string) => void;
   onSend: (text: string) => Promise<boolean>;
+  onAbort?: () => void;
   onSettings?: () => void;
   model: ModelStatus | null;
+  demoMode?: boolean;
   placeholder?: string;
   busy?: boolean;
   compact?: boolean;
@@ -20,15 +21,17 @@ export function Composer({
   value,
   onChange,
   onSend,
+  onAbort,
   onSettings,
   model,
+  demoMode = false,
   placeholder = '追问、复述，或让模型考考你…',
   busy = false,
   compact = false,
 }: ComposerProps) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const disabled = submitting || busy;
+  const active = submitting || busy;
 
   useEffect(() => {
     const element = ref.current;
@@ -38,7 +41,7 @@ export function Composer({
   }, [value, compact]);
 
   async function submit() {
-    if (disabled || !value.trim()) return;
+    if (active || !value.trim()) return;
     setSubmitting(true);
     try {
       const ok = await onSend(value);
@@ -50,9 +53,9 @@ export function Composer({
 
   return (
     <div className="composer">
-      {isTauri && model && !model.configured ? (
+      {!demoMode && model && !model.configured ? (
         <div className="model-banner">
-          <Sparkles size={13} />
+          <Sparkles size={13} aria-hidden="true" />
           <span>模型未配置。消息不会假装已发送；你可以先手写卡片，或在设置里连接一个模型。</span>
           {onSettings ? (
             <button type="button" className="link" onClick={onSettings}>
@@ -67,7 +70,7 @@ export function Composer({
           value={value}
           rows={compact ? 2 : 3}
           placeholder={placeholder}
-          disabled={disabled}
+          disabled={active}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -78,16 +81,26 @@ export function Composer({
         />
         <div className="composer-bottom">
           <span className="composer-hint">
-            {busy || submitting ? '正在等待回复…' : 'Enter 发送 · Shift+Enter 换行'}
+            {active
+              ? '正在等待回复…'
+              : demoMode && !model?.configured
+                ? '演示模拟模式（零外发） · Enter 发送'
+                : 'Enter 发送 · Shift+Enter 换行'}
           </span>
           <div className="composer-actions">
+            {active && onAbort ? (
+              <button type="button" className="btn btn-danger btn-sm" onClick={onAbort}>
+                <Square size={11} aria-hidden="true" />
+                停止生成
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={disabled || !value.trim()}
+              disabled={active || !value.trim()}
               onClick={() => void submit()}
             >
-              {submitting ? <Spinner size={12} /> : <Send size={12} />}
+              {active ? <Spinner size={12} /> : <Send size={12} aria-hidden="true" />}
               发送
             </button>
           </div>

@@ -7,33 +7,35 @@ import {
   Highlighter,
   MessageSquarePlus,
   PenLine,
-  Quote,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 
 import { ImportModal } from '@/components/ImportModal';
 import { Modal } from '@/components/Modal';
-import { EmptyState, ErrorState, Field, Loading, Spinner } from '@/components/ui';
-import { api } from '@/lib/api';
-import { normalizeError } from '@/lib/bridge';
+import { ErrorState, Field, Loading, Spinner } from '@/components/ui';
+import { contentHashShort, sourceKicker, splitSourceBlocks } from '@/domain/source';
+import type { SourceAnnotation, SourceDetail } from '@/domain/types';
+import { normalizeError } from '@/lib/errors';
 import { formatDateCN, relativeTime, sourceKindLabel, trustLabel } from '@/lib/format';
-import { contentHashShort, sourceKicker, splitSourceBlocks } from '@/lib/source';
 import { highlightOffsets, readSelection, type SelectionInfo } from '@/lib/selection';
+import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
-import type { SourceAnnotation, SourceDetail } from '@/types';
 
 interface ReaderProps {
   sourceId: string;
   revisionId: string | null;
+  focusRange?: { start: number; end: number } | null;
 }
 
-export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
+export function ReaderScreen({ sourceId, revisionId, focusRange = null }: ReaderProps) {
   const navigate = useApp((state) => state.navigate);
   const goBack = useApp((state) => state.goBack);
   const refreshLibrary = useApp((state) => state.refreshLibrary);
   const refreshOverview = useApp((state) => state.refreshOverview);
   const markOnboarded = useApp((state) => state.markOnboarded);
   const toast = useApp((state) => state.toast);
+
   const [activeRevisionId, setActiveRevisionId] = useState<string | null>(revisionId);
   const [detail, setDetail] = useState<SourceDetail | null>(null);
   const [annotations, setAnnotations] = useState<SourceAnnotation[]>([]);
@@ -43,6 +45,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
   const [forking, setForking] = useState(false);
   const [revisionOpen, setRevisionOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [marginDrawerOpen, setMarginDrawerOpen] = useState(false);
   const [cardSelection, setCardSelection] = useState<SelectionInfo | null>(null);
   const [cardConcept, setCardConcept] = useState('');
   const [cardQuestion, setCardQuestion] = useState('');
@@ -64,14 +67,14 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
     setSelection(null);
     setMarked(null);
 
-    api
+    appService
       .sourceDetail(sourceId, activeRevisionId)
       .then(async (next) => {
         if (cancelled) return;
         setDetail(next);
         setLoading(false);
         try {
-          const rows = await api.annotations(next.source.id, next.revision.id);
+          const rows = await appService.listAnnotations(next.source.id, next.revision.id);
           if (!cancelled) setAnnotations(rows);
         } catch {
           if (!cancelled) setAnnotations([]);
@@ -94,23 +97,13 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
   );
 
   useEffect(() => {
-    if (!detail) return;
-    const raw = sessionStorage.getItem('fold:focus');
-    if (!raw) return;
-    try {
-      const target = JSON.parse(raw) as { sourceId?: string; start?: number; end?: number };
-      sessionStorage.removeItem('fold:focus');
-      if (target.sourceId !== detail.source.id || typeof target.start !== 'number' || typeof target.end !== 'number') {
-        return;
-      }
-      setMarked({ start: target.start, end: target.end });
-      window.setTimeout(() => {
-        highlightOffsets(articleRef.current, target.start!, target.end!);
-      }, 180);
-    } catch {
-      sessionStorage.removeItem('fold:focus');
-    }
-  }, [detail]);
+    if (!detail || !focusRange) return;
+    setMarked({ start: focusRange.start, end: focusRange.end });
+    const timer = window.setTimeout(() => {
+      highlightOffsets(articleRef.current, focusRange.start, focusRange.end);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [detail, focusRange]);
 
   const onSelectionEnd = useCallback(() => {
     if (!detail) return;
@@ -139,7 +132,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
     if (!detail || !selection || forking) return;
     setForking(true);
     try {
-      const chunk = await api.createChunk({
+      const chunk = await appService.createChunk({
         sourceId: detail.source.id,
         revisionId: detail.revision.id,
         quoteExact: selection.exact,
@@ -151,7 +144,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
         locator: selection.locator,
       });
       const name = selection.exact.replace(/\s+/g, ' ').trim().slice(0, 42);
-      const session = await api.createSession({
+      const session = await appService.createSession({
         chunkId: chunk.id,
         name,
         intent: 'learn',
@@ -160,7 +153,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
       window.getSelection()?.removeAllRanges();
       setSelection(null);
       toast('success', '已开一个临时分叉', '原文没有被改写。这条线索保存了逐字引用与来源版本。');
-      navigate({ name: 'session', sessionId: session.session.id }, { mode: 'panorama' });
+      navigate({ name: 'session', sessionId: session.session.id, layout: 'panorama' });
     } catch (err) {
       toast('error', '没能开分叉', normalizeError(err).message);
       setForking(false);
@@ -185,7 +178,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
     }
     setCardBusy(true);
     try {
-      const chunk = await api.createChunk({
+      const chunk = await appService.createChunk({
         sourceId: detail.source.id,
         revisionId: detail.revision.id,
         quoteExact: cardSelection.exact,
@@ -196,7 +189,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
         heading: cardSelection.heading,
         locator: cardSelection.locator,
       });
-      const created = await api.createCardDraft({
+      const created = await appService.createCardDraft({
         conceptName: cardConcept.trim(),
         question: cardQuestion.trim(),
         answer: cardAnswer.trim(),
@@ -239,6 +232,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
   function focusAnnotation(annotation: SourceAnnotation) {
     highlightOffsets(articleRef.current, annotation.startUtf16, annotation.endUtf16);
     setMarked({ start: annotation.startUtf16, end: annotation.endUtf16 });
+    setMarginDrawerOpen(false);
   }
 
   if (loading && !detail) {
@@ -252,7 +246,10 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
   if (error && !detail) {
     return (
       <div className="reader-screen">
-        <ErrorState message={error} onRetry={() => setActiveRevisionId((value) => value ?? revisionId)} />
+        <ErrorState
+          message={error}
+          onRetry={() => setActiveRevisionId((value) => value ?? revisionId)}
+        />
       </div>
     );
   }
@@ -267,7 +264,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
     <div className="reader-screen">
       <div className="reader-toolbar">
         <button type="button" className="icon-btn" aria-label="返回" onClick={goBack}>
-          <ArrowLeft size={16} />
+          <ArrowLeft size={16} aria-hidden="true" />
         </button>
         <div className="reader-toolbar-main">
           <div className="reader-toolbar-title">{source.title}</div>
@@ -281,9 +278,22 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
           </div>
         </div>
         <div className="reader-toolbar-actions">
-          <button type="button" className="revision-pill" onClick={() => setRevisionOpen(true)}>
+          <button
+            type="button"
+            className={`btn btn-sm btn-ghost reader-margin-toggle${marginDrawerOpen ? ' active' : ''}`}
+            aria-expanded={marginDrawerOpen}
+            onClick={() => setMarginDrawerOpen((open) => !open)}
+          >
+            <Highlighter size={13} aria-hidden="true" />
+            折痕 ({marginRows.length})
+          </button>
+          <button
+            type="button"
+            className="revision-pill"
+            onClick={() => setRevisionOpen(true)}
+          >
             第 {revision.revisionNo} 版
-            <ChevronDown size={11} />
+            <ChevronDown size={11} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -291,7 +301,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
             onClick={() => setImportOpen(true)}
             title="保存一个新修订"
           >
-            <FilePlus2 size={13} />
+            <FilePlus2 size={13} aria-hidden="true" />
             新修订
           </button>
         </div>
@@ -312,14 +322,21 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
             <div className="reader-kicker">
               <span>{sourceKicker(source.origin)}</span>
               <span>
-                {formatDateCN(source.createdAt)} · {revision.label ?? `版本 ${revision.revisionNo}`}
+                {formatDateCN(source.createdAt)} ·{' '}
+                {revision.label ?? `版本 ${revision.revisionNo}`}
               </span>
             </div>
             <h1 className="reader-title">{source.title}</h1>
             <div className="reader-byline">
               <span>{trustLabel(source.trustTier)}</span>
+              {source.origin === 'external' ? (
+                <>
+                  <span className="dot-sep" />
+                  <span>来源未提供</span>
+                </>
+              ) : null}
               <span className="dot-sep" />
-              <span>{source.chunkCount} 个片段</span>
+              <span>{detail.chunks.length} 个片段</span>
               <span className="dot-sep" />
               <span>{revision.content.length.toLocaleString('zh-CN')} 字符</span>
               <span className="dot-sep" />
@@ -347,7 +364,9 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
                     data-end={block.end}
                     data-heading={block.heading ?? ''}
                     data-locator={block.locator}
-                    data-ordinal={block.isHeading ? undefined : String(block.ordinal).padStart(2, '0')}
+                    data-ordinal={
+                      block.isHeading ? undefined : String(block.ordinal).padStart(2, '0')
+                    }
                     data-marked={isMarked ? 'true' : 'false'}
                   >
                     {block.text}
@@ -362,27 +381,45 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
               这份材料保存于 {formatDateCN(revision.createdAt)} · 当前版本 R{revision.revisionNo} ·{' '}
               {revision.content.length.toLocaleString('zh-CN')} 字符
               <br />
-              选中任意一段原文，可以开一个临时分叉。折页只保存这段引用与它的逐字偏移，不改写原文。
+              选中任意一段原文，可以开一个临时分叉或直接建卡。折页只保存逐字偏移，不改写原文。
             </div>
           </article>
         </main>
 
-        <aside className="reader-margin">
+        {marginDrawerOpen ? (
+          <div
+            className="drawer-backdrop"
+            role="presentation"
+            onClick={() => setMarginDrawerOpen(false)}
+          />
+        ) : null}
+
+        <aside className={`reader-margin${marginDrawerOpen ? ' is-open' : ''}`}>
           <div className="margin-head">
             <div>
-              <div className="eyebrow">Marginalia</div>
+              <div className="eyebrow">原文折痕</div>
               <div className="margin-count" style={{ marginTop: 3 }}>
                 {marginRows.length} 处折痕
               </div>
             </div>
-            <Highlighter size={14} className="faint" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <Highlighter size={14} className="faint" aria-hidden="true" />
+              <button
+                type="button"
+                className="icon-btn drawer-close-btn"
+                aria-label="关闭折痕边栏"
+                onClick={() => setMarginDrawerOpen(false)}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           {marginRows.length === 0 ? (
             <div className="margin-empty">
-              <Highlighter size={38} />
+              <Highlighter size={36} aria-hidden="true" />
               <div>还没有折痕。</div>
-              <div style={{ marginTop: 4 }}>在左侧选中一句话，开启第一个分叉。</div>
+              <div style={{ marginTop: 4 }}>在原文中选中一句话，开启第一个分叉或建卡。</div>
             </div>
           ) : (
             <div className="margin-list">
@@ -398,10 +435,14 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
                   }}
                 >
                   <div className="annotation-top">
-                    <span className={`chip ${annotation.kind === 'card' ? 'chip-jade' : 'chip-accent'}`}>
+                    <span
+                      className={`chip ${annotation.kind === 'card' ? 'chip-jade' : 'chip-accent'}`}
+                    >
                       {annotation.kind === 'card' ? '卡片' : '线索'}
                     </span>
-                    <span className="annotation-loc ellipsis">{annotation.locator ?? '原文'}</span>
+                    <span className="annotation-loc ellipsis">
+                      {annotation.locator ?? '原文'}
+                    </span>
                   </div>
                   <div className="annotation-quote">“{annotation.quoteExact}”</div>
                   {annotation.cardQuestion ? (
@@ -414,8 +455,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
                     {annotation.sessionId ? (
                       <button
                         type="button"
-                        className="link"
-                        style={{ fontSize: 10 }}
+                        className="link tiny"
                         onClick={(event) => {
                           event.stopPropagation();
                           navigate({ name: 'session', sessionId: annotation.sessionId! });
@@ -427,8 +467,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
                     {annotation.cardId ? (
                       <button
                         type="button"
-                        className="link"
-                        style={{ fontSize: 10 }}
+                        className="link tiny"
                         onClick={(event) => {
                           event.stopPropagation();
                           navigate({ name: 'card', cardId: annotation.cardId! });
@@ -445,7 +484,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
 
           <div className="margin-source">
             <div className="margin-revision">
-              <ShieldCheck size={12} />
+              <ShieldCheck size={13} aria-hidden="true" />
               <span>当前证据锁定在 R{revision.revisionNo}</span>
             </div>
             <div>内容哈希 {revision.contentHash.slice(0, 18)}…</div>
@@ -466,31 +505,48 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
             left: Math.max(
               12,
               Math.min(
-                window.innerWidth - 320,
-                (selection.rect?.left ?? 20) + (selection.rect?.width ?? 0) / 2 - 150,
+                window.innerWidth - 330,
+                (selection.rect?.left ?? 20) + (selection.rect?.width ?? 0) / 2 - 155,
               ),
             ),
             top: Math.max(
-              58,
-              (selection.rect?.top ?? 120) > 78
-                ? (selection.rect?.top ?? 120) - 42
+              62,
+              (selection.rect?.top ?? 120) > 84
+                ? (selection.rect?.top ?? 120) - 44
                 : (selection.rect?.bottom ?? 140) + 10,
             ),
           }}
           onMouseDown={(event) => event.preventDefault()}
         >
-          <button type="button" className="selection-action" onClick={() => void openFork()} disabled={forking}>
-            {forking ? <Spinner size={11} /> : <MessageSquarePlus size={12} style={{ verticalAlign: -2 }} />}{' '}
+          <button
+            type="button"
+            className="selection-action"
+            onClick={() => void openFork()}
+            disabled={forking}
+          >
+            {forking ? (
+              <Spinner size={11} />
+            ) : (
+              <MessageSquarePlus size={12} style={{ verticalAlign: -2 }} aria-hidden="true" />
+            )}{' '}
             <strong>开分叉</strong>
           </button>
-          <button type="button" className="selection-action" onClick={openSelectionCardModal}>
-            <PenLine size={11} style={{ verticalAlign: -2 }} /> 从选区建卡
+          <button
+            type="button"
+            className="selection-action"
+            onClick={openSelectionCardModal}
+          >
+            <PenLine size={11} style={{ verticalAlign: -2 }} aria-hidden="true" /> 从选区建卡
           </button>
-          <button type="button" className="selection-action" onClick={() => void copyQuote()}>
-            <Copy size={11} style={{ verticalAlign: -2 }} /> 复制引用
+          <button
+            type="button"
+            className="selection-action"
+            onClick={() => void copyQuote()}
+          >
+            <Copy size={11} style={{ verticalAlign: -2 }} aria-hidden="true" /> 复制引用
           </button>
           <button type="button" className="selection-action" onClick={markSelection}>
-            <Highlighter size={11} style={{ verticalAlign: -2 }} /> 标出
+            <Highlighter size={11} style={{ verticalAlign: -2 }} aria-hidden="true" /> 标出
           </button>
           <span className="selection-action faint" style={{ pointerEvents: 'none' }}>
             {selection.exact.length} 字
@@ -505,7 +561,11 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
         onClose={() => setRevisionOpen(false)}
         footer={
           <>
-            <button type="button" className="btn btn-ghost" onClick={() => setRevisionOpen(false)}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setRevisionOpen(false)}
+            >
               关闭
             </button>
             <button
@@ -516,7 +576,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
                 setImportOpen(true);
               }}
             >
-              <FilePlus2 size={14} />
+              <FilePlus2 size={14} aria-hidden="true" />
               保存新修订
             </button>
           </>
@@ -527,8 +587,7 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
             <button
               key={item.id}
               type="button"
-              className={`revision-item${item.id === revision.id ? ' active' : ''}`}
-              style={{ width: '100%', border: 0, borderBottom: '1px solid var(--line)', background: 'transparent', textAlign: 'left', color: 'inherit' }}
+              className={`revision-item revision-item-btn${item.id === revision.id ? ' active' : ''}`}
               onClick={() => {
                 setActiveRevisionId(item.id);
                 setRevisionOpen(false);
@@ -536,7 +595,9 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
             >
               <span className="revision-no">R{item.revisionNo}</span>
               <span>
-                <span className="revision-question">{item.label ?? `版本 ${item.revisionNo}`}</span>
+                <span className="revision-question">
+                  {item.label ?? `版本 ${item.revisionNo}`}
+                </span>
                 <span className="revision-meta">
                   {formatDateCN(item.createdAt)} · {item.charCount.toLocaleString('zh-CN')} 字符 ·{' '}
                   {item.id === revision.id ? '正在阅读' : '切换到此版'}
@@ -567,11 +628,21 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
         onClose={() => (cardBusy ? undefined : setCardSelection(null))}
         footer={
           <>
-            <button type="button" className="btn btn-ghost" onClick={() => setCardSelection(null)} disabled={cardBusy}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setCardSelection(null)}
+              disabled={cardBusy}
+            >
               取消
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => void saveSelectionCard()} disabled={cardBusy}>
-              {cardBusy ? <Spinner /> : <PenLine size={14} />}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void saveSelectionCard()}
+              disabled={cardBusy}
+            >
+              {cardBusy ? <Spinner /> : <PenLine size={14} aria-hidden="true" />}
               保存草稿
             </button>
           </>
@@ -580,7 +651,10 @@ export function ReaderScreen({ sourceId, revisionId }: ReaderProps) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {cardSelection ? (
             <div className="evidence-box" style={{ marginTop: 0 }}>
-              <div className="evidence-excerpt">“{cardSelection.exact.slice(0, 220)}{cardSelection.exact.length > 220 ? '…' : ''}”</div>
+              <div className="evidence-excerpt">
+                “{cardSelection.exact.slice(0, 220)}
+                {cardSelection.exact.length > 220 ? '…' : ''}”
+              </div>
               <div className="evidence-meta">
                 <span>{source.title}</span>
                 <span>·</span>

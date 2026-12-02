@@ -1,0 +1,91 @@
+import { AlertTriangle, ArrowRight, ListChecks } from 'lucide-react';
+import type { ReviewResult, TaskOutcome } from '@/domain/types';
+import { gradeLabel } from '@/lib/format';
+
+interface ReviewResultPanelProps {
+  result: ReviewResult;
+  onNext: () => void;
+  onToday: () => void;
+  onOpenCard: () => void;
+}
+
+export function ReviewResultPanel({ result, onNext, onToday, onOpenCard }: ReviewResultPanelProps) {
+  return (
+    <div className="result-screen">
+      <div className="result-seal">
+        {result.intervalDays}
+        <span style={{ position: 'absolute', bottom: 22, fontSize: 9, fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}>
+          天
+        </span>
+      </div>
+      <h2 className="result-title">这一页折好了。</h2>
+      <div className="result-due">
+        下次复习
+        <strong>{result.nextDueLabel}</strong>
+        <span className="faint tiny">{result.dueOn}</span>
+      </div>
+      <p className="result-copy">
+        评级 {result.grade} · {gradeLabel(result.grade)}。
+        {result.alreadyExisted ? '已显示这次复习原有的排期。' : ''}
+      </p>
+      <div className="result-actions">
+        <button type="button" className="btn btn-primary" onClick={onNext}>
+          下一张 <ArrowRight size={14} />
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onToday}>
+          回到今日
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onOpenCard}>
+          查看原卡
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface ReviewEmptyProps {
+  outcome: TaskOutcome | null;
+  onToday: () => void;
+  onLibrary: () => void;
+}
+
+export function ReviewEmpty({ outcome, onToday, onLibrary }: ReviewEmptyProps) {
+  const stats = outcome?.stats;
+  const blocked = outcome?.blocked[0];
+
+  return (
+    <div className="review-empty">
+      <ListChecks size={46} className="faint" style={{ opacity: 0.4 }} />
+      <h2>{stats?.dueCount === 0 && stats.newAvailable === 0 ? '今天已经清空' : '这一刻没有可领取的任务'}</h2>
+      <p>{outcome?.message ?? '去读一段新材料，或先检查一下被暂停的卡片。'}</p>
+      <div className="review-empty-stats">
+        <div className="review-empty-stat">
+          <strong>{stats?.dueCount ?? 0}</strong>
+          <span>到期</span>
+        </div>
+        <div className="review-empty-stat">
+          <strong>{stats?.newAvailable ?? 0}</strong>
+          <span>新卡</span>
+        </div>
+        <div className="review-empty-stat">
+          <strong>{stats?.completedToday ?? 0}</strong>
+          <span>今日完成</span>
+        </div>
+      </div>
+      {blocked ? (
+        <div className="blocked-strip" style={{ maxWidth: 420, textAlign: 'left' }}>
+          <AlertTriangle size={15} />
+          <div className="blocked-copy">{blocked.name}：{blocked.reason}</div>
+        </div>
+      ) : null}
+      <div className="result-actions">
+        <button type="button" className="btn btn-primary" onClick={onToday}>
+          回到今日
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onLibrary}>
+          去读一段
+        </button>
+      </div>
+    </div>
+  );
+}

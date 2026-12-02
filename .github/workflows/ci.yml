@@ -23,17 +23,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: stable
       - run: npm ci
-      - name: Typecheck and build frontend
-        run: npm run build
-      - name: Frontend unit tests
-        run: npm test
-      - name: Install test browser
-        run: npx playwright install msedge
-      - name: Browser workflow regressions
-        run: npm run test:e2e
-      - name: Rust unit and persistence tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install msedge
+      - run: npm run test:e2e
+        env:
+          PW_CHANNEL: msedge

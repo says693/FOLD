@@ -14,12 +14,12 @@ import { Composer } from '@/components/Composer';
 import { MessageBubble } from '@/components/MessageBubble';
 import { Modal } from '@/components/Modal';
 import { ErrorState, Loading, Spinner } from '@/components/ui';
-import { api } from '@/lib/api';
-import { normalizeError } from '@/lib/bridge';
-import { intentLabel, relativeTime } from '@/lib/format';
+import type { MessageView } from '@/domain/types';
 import { useSessionThread } from '@/hooks/useSessionThread';
+import { normalizeError } from '@/lib/errors';
+import { intentLabel, relativeTime } from '@/lib/format';
+import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
-import type { MessageView } from '@/types';
 
 const PROMPTS = [
   '这段原文在说什么？用我自己的话拆开。',
@@ -31,12 +31,14 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const navigate = useApp((state) => state.navigate);
   const goBack = useApp((state) => state.goBack);
   const model = useApp((state) => state.model);
+  const settings = useApp((state) => state.settings);
   const refreshLibrary = useApp((state) => state.refreshLibrary);
   const refreshOverview = useApp((state) => state.refreshOverview);
-  const setWindowMode = useApp((state) => state.setWindowMode);
+  const requestCloudConsent = useApp((state) => state.requestCloudConsent);
   const toast = useApp((state) => state.toast);
+
   const thread = useSessionThread(sessionId);
-  const { detail, loading, error, send, sending, patchSession } = thread;
+  const { detail, loading, error, send, sending, abort, patchSession } = thread;
   const [composer, setComposer] = useState('');
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -60,7 +62,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
     if (!detail || intentBusy || detail.session.intent === intent) return;
     setIntentBusy(true);
     try {
-      const session = await api.setSessionIntent(detail.session.id, intent);
+      const session = await appService.setSessionIntent(detail.session.id, intent);
       patchSession(session);
     } catch (err) {
       toast('error', '没有改成功', normalizeError(err).message);
@@ -72,7 +74,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   async function forkMessage(message: MessageView) {
     if (!detail) return;
     try {
-      const created = await api.createSession({
+      const created = await appService.createSession({
         parentId: detail.session.id,
         forkMessageId: message.id,
         chunkId: detail.chunk?.id ?? null,
@@ -81,7 +83,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
       });
       await refreshLibrary();
       toast('success', '已从这条回复分叉', '父会话与原文引用都保留，分叉不会改写上游。');
-      navigate({ name: 'session', sessionId: created.session.id });
+      navigate({ name: 'session', sessionId: created.session.id, layout: 'single' });
     } catch (err) {
       toast('error', '分叉失败', normalizeError(err).message);
     }
@@ -96,16 +98,19 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
     setGenerating(true);
     setGenerateError(null);
     try {
-      const result = await useApp
-        .getState()
-        .withCloud((ack) => api.generateCardDraft(detail.session.id, ack, detail.chunk?.id ?? null));
+      const result = await appService.generateCardFromSession({
+        sessionId: detail.session.id,
+        consent: requestCloudConsent,
+      });
       await refreshOverview();
       toast('success', '草稿已生成，等你检查', '它还没有进入队列。确认题目、答案和证据后才会生效。');
       navigate({ name: 'card', cardId: result.draft.summary.id });
     } catch (err) {
       const normalized = normalizeError(err);
-      setGenerateError(normalized.message);
-      toast('error', '没有生成草稿', normalized.message);
+      if (normalized.code !== 'cloud_consent_required') {
+        setGenerateError(normalized.message);
+        toast('error', '没有生成草稿', normalized.message);
+      }
     } finally {
       setGenerating(false);
     }
@@ -114,7 +119,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   async function archive() {
     if (!detail) return;
     try {
-      await api.archiveSession(detail.session.id);
+      await appService.archiveSession(detail.session.id);
       await refreshLibrary();
       toast('success', '线索已归档', '卡片与原文不受影响。');
       navigate({ name: 'today' });
@@ -183,9 +188,9 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                   type="button"
                   className="parent-link"
                   title="回到上游线索"
-                  onClick={() => navigate({ name: 'session', sessionId: session.parentId! })}
+                  onClick={() => navigate({ name: 'session', sessionId: session.parentId!, layout: 'single' })}
                 >
-                  <CornerDownRight size={10} />
+                  <CornerDownRight size={11} />
                   上游
                 </button>
               </>
@@ -198,7 +203,9 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
             className="icon-btn"
             title="全景视图"
             aria-label="全景视图"
-            onClick={() => setWindowMode('panorama')}
+            onClick={() =>
+              navigate({ name: 'session', sessionId: session.id, layout: 'panorama' }, { replace: true })
+            }
           >
             <Maximize2 size={14} />
           </button>
@@ -232,16 +239,23 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
         }}
       >
         {chunk ? (
-          <div className="session-source-strip" style={{ width: '100%', maxWidth: 720, margin: '0 auto' }}>
+          <div className="session-source-strip">
             <div className="session-source-top">
-              <span className="source-quote-label">Forked from source</span>
+              <span className="source-quote-label">引自原文片段</span>
               {source ? (
                 <button
                   type="button"
                   className="link"
-                  style={{ fontSize: 9 }}
-                  onClick={() => navigate({ name: 'reader', sourceId: source.id, revisionId: chunk.revisionId })}
+                  onClick={() =>
+                    navigate({
+                      name: 'reader',
+                      sourceId: source.id,
+                      revisionId: chunk.revisionId,
+                      focusRange: { start: chunk.startUtf16, end: chunk.endUtf16 },
+                    })
+                  }
                 >
+                  <BookOpen size={12} style={{ verticalAlign: -2, marginRight: 3 }} />
                   打开原文
                 </button>
               ) : null}
@@ -274,7 +288,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                     if (ok) stickRef.current = true;
                   }}
                 >
-                  <MessageSquare size={11} />
+                  <MessageSquare size={12} />
                   {prompt}
                 </button>
               ))}
@@ -298,9 +312,9 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
         )}
 
         {hasAssistant && chunk && !streaming ? (
-          <div className="insight-card" style={{ width: '100%', maxWidth: 720, margin: '4px auto 0' }}>
+          <div className="insight-card session-fold-cta">
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="eyebrow">Fold this understanding</div>
+              <div className="eyebrow">收成卡片</div>
               <div className="step-title" style={{ marginTop: 4 }}>
                 把这次解释收成一张卡
               </div>
@@ -310,7 +324,12 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               {generateError ? (
                 <div className="form-error" style={{ marginTop: 8 }}>
                   {generateError}
-                  <button type="button" className="link" style={{ marginLeft: 8 }} onClick={() => navigate({ name: 'settings', section: 'model' })}>
+                  <button
+                    type="button"
+                    className="link"
+                    style={{ marginLeft: 8 }}
+                    onClick={() => navigate({ name: 'settings', section: 'model' })}
+                  >
                     检查模型设置
                   </button>
                 </div>
@@ -329,14 +348,13 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
         ) : null}
 
         {detail.drafts.length > 0 ? (
-          <div className="pane-section" style={{ width: '100%', maxWidth: 720, margin: '8px auto 0' }}>
+          <div className="pane-section session-drafts-block">
             <div className="section-label">这次线索里的卡片草稿</div>
             {detail.drafts.map((draft) => (
               <button
                 key={draft.id}
                 type="button"
                 className="draft-mini"
-                style={{ textAlign: 'left', color: 'inherit' }}
                 onClick={() => navigate({ name: 'card', cardId: draft.id })}
               >
                 <span className="draft-mini-question">{draft.question}</span>
@@ -367,8 +385,10 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           if (ok) stickRef.current = true;
           return ok;
         }}
+        onAbort={abort}
         onSettings={() => navigate({ name: 'settings', section: 'model' })}
         model={model}
+        demoMode={Boolean(settings?.demoMode)}
         busy={sending}
         placeholder={chunk ? '追问、复述，或让模型考考你…' : '直接提问。自动出卡需要先绑定原文。'}
       />
@@ -401,7 +421,6 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           <div className="settings-note">这条线索下还有 {session.forkCount} 个分叉。归档上游不会连带归档它们。</div>
         ) : null}
       </Modal>
-
     </div>
   );
 }

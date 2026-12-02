@@ -3,36 +3,40 @@ import {
   ArrowLeft,
   BookOpen,
   Copy,
+  GitBranch,
   Minimize2,
   Quote,
   Sparkles,
+  X,
 } from 'lucide-react';
 
 import { Composer } from '@/components/Composer';
 import { MessageBubble } from '@/components/MessageBubble';
 import { ErrorState, Loading, Spinner } from '@/components/ui';
+import type { MessageView, SessionDetail } from '@/domain/types';
 import { useSessionThread } from '@/hooks/useSessionThread';
-import { api } from '@/lib/api';
-import { normalizeError } from '@/lib/bridge';
+import { normalizeError } from '@/lib/errors';
 import { intentLabel, relativeTime, sourceKindLabel, trustLabel } from '@/lib/format';
-import { highlightOffsets } from '@/lib/selection';
+import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
-import type { MessageView, SessionDetail } from '@/types';
 
 export function PanoramaScreen({ sessionId }: { sessionId: string }) {
   const navigate = useApp((state) => state.navigate);
   const goBack = useApp((state) => state.goBack);
   const model = useApp((state) => state.model);
+  const settings = useApp((state) => state.settings);
   const toast = useApp((state) => state.toast);
-  const setWindowMode = useApp((state) => state.setWindowMode);
   const refreshLibrary = useApp((state) => state.refreshLibrary);
   const refreshOverview = useApp((state) => state.refreshOverview);
+  const requestCloudConsent = useApp((state) => state.requestCloudConsent);
+
   const thread = useSessionThread(sessionId);
-  const { detail, loading, error, send, sending, patchSession } = thread;
+  const { detail, loading, error, send, sending, abort, patchSession } = thread;
   const [composer, setComposer] = useState('');
   const [parentDetail, setParentDetail] = useState<SessionDetail | null>(null);
   const [generating, setGenerating] = useState(false);
   const [intentBusy, setIntentBusy] = useState(false);
+  const [mobileDrawer, setMobileDrawer] = useState<'parent' | 'source' | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const stickRef = useRef(true);
 
@@ -42,8 +46,8 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
     let cancelled = false;
     setParentDetail(null);
     if (!parentId) return;
-    api
-      .session(parentId)
+    appService
+      .getSession(parentId)
       .then((next) => {
         if (!cancelled) setParentDetail(next);
       })
@@ -67,7 +71,7 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
     if (!detail || intentBusy || detail.session.intent === intent) return;
     setIntentBusy(true);
     try {
-      const session = await api.setSessionIntent(detail.session.id, intent);
+      const session = await appService.setSessionIntent(detail.session.id, intent);
       patchSession(session);
     } catch (err) {
       toast('error', '没有改成功', normalizeError(err).message);
@@ -84,14 +88,18 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
     }
     setGenerating(true);
     try {
-      const result = await useApp
-        .getState()
-        .withCloud((ack) => api.generateCardDraft(detail.session.id, ack, detail.chunk?.id ?? null));
+      const result = await appService.generateCardFromSession({
+        sessionId: detail.session.id,
+        consent: requestCloudConsent,
+      });
       await refreshOverview();
       toast('success', '草稿已生成', '尚未进入队列。');
       navigate({ name: 'card', cardId: result.draft.summary.id });
     } catch (err) {
-      toast('error', '没有生成草稿', normalizeError(err).message);
+      const normalized = normalizeError(err);
+      if (normalized.code !== 'cloud_consent_required') {
+        toast('error', '没有生成草稿', normalized.message);
+      }
     } finally {
       setGenerating(false);
     }
@@ -100,7 +108,7 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
   async function fork(message: MessageView) {
     if (!detail) return;
     try {
-      const created = await api.createSession({
+      const created = await appService.createSession({
         parentId: detail.session.id,
         forkMessageId: message.id,
         chunkId: detail.chunk?.id ?? null,
@@ -109,7 +117,7 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
       });
       await refreshLibrary();
       toast('success', '已再分叉一层');
-      navigate({ name: 'session', sessionId: created.session.id }, { mode: 'panorama' });
+      navigate({ name: 'session', sessionId: created.session.id, layout: 'panorama' });
     } catch (err) {
       toast('error', '分叉失败', normalizeError(err).message);
     }
@@ -186,10 +194,32 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
               </button>
             ))}
           </div>
+          {parentId ? (
+            <button
+              type="button"
+              className={`btn btn-sm btn-ghost panorama-drawer-btn${mobileDrawer === 'parent' ? ' active' : ''}`}
+              aria-expanded={mobileDrawer === 'parent'}
+              onClick={() => setMobileDrawer((cur) => (cur === 'parent' ? null : 'parent'))}
+            >
+              <GitBranch size={13} />
+              上游语境
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={`btn btn-sm btn-ghost panorama-drawer-btn${mobileDrawer === 'source' ? ' active' : ''}`}
+            aria-expanded={mobileDrawer === 'source'}
+            onClick={() => setMobileDrawer((cur) => (cur === 'source' ? null : 'source'))}
+          >
+            <Quote size={13} />
+            原文证据
+          </button>
           <button
             type="button"
             className="btn btn-sm btn-ghost"
-            onClick={() => setWindowMode('panel')}
+            onClick={() =>
+              navigate({ name: 'session', sessionId: session.id, layout: 'single' }, { replace: true })
+            }
             title="收为单栏"
           >
             <Minimize2 size={13} />
@@ -207,22 +237,48 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
         </div>
       </header>
 
-      <div className="panorama-grid">
-        <section className="panorama-pane parent-pane">
+      <div className={`panorama-grid${parentId ? '' : ' no-parent'}`}>
+        {mobileDrawer ? (
+          <div
+            className="drawer-backdrop"
+            aria-hidden="true"
+            onClick={() => setMobileDrawer(null)}
+          />
+        ) : null}
+
+        <section
+          className={`panorama-pane parent-pane${!parentId ? ' is-empty-root' : ''}${
+            mobileDrawer === 'parent' ? ' drawer-open' : ''
+          }`}
+        >
           <div className="pane-head">
             <span>上游语境 · 只读</span>
-            {parentId ? (
-              <button
-                type="button"
-                className="link"
-                style={{ fontSize: 9 }}
-                onClick={() => navigate({ name: 'session', sessionId: parentId }, { mode: 'panorama' })}
-              >
-                打开上游
-              </button>
-            ) : (
-              <span>ROOT</span>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {parentId ? (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    setMobileDrawer(null);
+                    navigate({ name: 'session', sessionId: parentId, layout: 'panorama' });
+                  }}
+                >
+                  打开上游
+                </button>
+              ) : (
+                <span>起始线索</span>
+              )}
+              {mobileDrawer === 'parent' ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="关闭上游面板"
+                  onClick={() => setMobileDrawer(null)}
+                >
+                  <X size={14} />
+                </button>
+              ) : null}
+            </div>
           </div>
           <div className="pane-body">
             {!parentId ? (
@@ -276,7 +332,11 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
               <div className="session-empty">
                 <Quote size={40} className="faint" style={{ opacity: 0.4 }} />
                 <h3>把问题写在分叉里</h3>
-                <p>中间这一栏只属于当前分叉。左侧是上游语境，右侧是逐字证据。</p>
+                <p>
+                  {parentId
+                    ? '中间这一栏只属于当前分叉。左侧是上游语境，右侧是逐字证据。'
+                    : '左侧无上游时已自动收起空白栏，当前专注对话与右侧原文证据对照。'}
+                </p>
               </div>
             ) : (
               <div className="session-thread">
@@ -303,18 +363,34 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
               if (ok) stickRef.current = true;
               return ok;
             }}
+            onAbort={abort}
             onSettings={() => navigate({ name: 'settings', section: 'model' })}
             model={model}
+            demoMode={Boolean(settings?.demoMode)}
             busy={sending}
             placeholder="在这个分叉里追问…"
             compact
           />
         </section>
 
-        <section className="panorama-pane source-pane">
+        <section
+          className={`panorama-pane source-pane${mobileDrawer === 'source' ? ' drawer-open' : ''}`}
+        >
           <div className="pane-head">
             <span>原文证据</span>
-            {source ? <span>{trustLabel(source.trustTier)}</span> : <span>UNBOUND</span>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {source ? <span>{trustLabel(source.trustTier)}</span> : <span>未绑定</span>}
+              {mobileDrawer === 'source' ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="关闭证据面板"
+                  onClick={() => setMobileDrawer(null)}
+                >
+                  <X size={14} />
+                </button>
+              ) : null}
+            </div>
           </div>
           <div className="source-pane-body">
             {chunk && source ? (
@@ -328,7 +404,7 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
                   </div>
                 </div>
                 <div className="source-quote-card">
-                  <div className="source-quote-label">Exact quote</div>
+                  <div className="source-quote-label">逐字原文</div>
                   <div className="source-quote-text">“{chunk.quoteExact}”</div>
                   <div className="source-quote-meta">
                     {chunk.quoteExact.length} 字符 · UTF-16 {chunk.startUtf16}–{chunk.endUtf16}
@@ -355,15 +431,12 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
                     type="button"
                     className="btn btn-sm btn-ghost"
                     onClick={() => {
-                      sessionStorage.setItem(
-                        'fold:focus',
-                        JSON.stringify({
-                          sourceId: source.id,
-                          start: chunk.startUtf16,
-                          end: chunk.endUtf16,
-                        }),
-                      );
-                      navigate({ name: 'reader', sourceId: source.id, revisionId: chunk.revisionId });
+                      navigate({
+                        name: 'reader',
+                        sourceId: source.id,
+                        revisionId: chunk.revisionId,
+                        focusRange: { start: chunk.startUtf16, end: chunk.endUtf16 },
+                      });
                     }}
                   >
                     <Quote size={12} />
@@ -378,7 +451,6 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
                         key={draft.id}
                         type="button"
                         className="draft-mini"
-                        style={{ textAlign: 'left', color: 'inherit' }}
                         onClick={() => navigate({ name: 'card', cardId: draft.id })}
                       >
                         <span className="draft-mini-question">{draft.question}</span>
@@ -402,7 +474,7 @@ export function PanoramaScreen({ sessionId }: { sessionId: string }) {
 
             <div className="today-footnote" style={{ marginTop: 'auto' }}>
               <span>证据不可由模型替换</span>
-              <span>FOLD</span>
+              <span>折页</span>
             </div>
           </div>
         </section>

@@ -91,11 +91,11 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatDuration(ms: number | null): string {
-  if (!ms || ms < 0) return '—';
+  if (ms === null || !Number.isFinite(ms) || ms < 0) return '—';
   const total = Math.round(ms / 1000);
-  const mm = Math.floor(total / 60);
+  const mm = String(Math.floor(total / 60)).padStart(2, '0');
   const ss = String(total % 60).padStart(2, '0');
-  return mm > 0 ? `${mm}:${ss}` : `0:${ss}`;
+  return `${mm}:${ss}`;
 }
 
 export function truncate(text: string, limit: number): string {

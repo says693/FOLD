@@ -13,26 +13,6 @@
   }
 }
 
-[data-runtime='browser'] .app-root {
-  padding: 20px 24px 68px;
-}
-
-[data-runtime='browser'] .hud-shell {
-  height: min(var(--stage-height, 780px), calc(100vh - 88px));
-}
-
-[data-runtime='browser'] .toast-stack {
-  bottom: 62px;
-}
-
-[data-runtime='browser'] .demo-badge {
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(10, 11, 13, 0.9);
-  backdrop-filter: blur(10px);
-}
-
 .empty-actions {
   display: flex;
   align-items: center;
@@ -61,7 +41,7 @@
   background: var(--bg-sunken);
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .privacy-section {
@@ -103,7 +83,7 @@
 
 .dropzone.slim .dropzone-copy {
   margin-left: auto;
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 /* ── 阅读与边注 ───────────────────────────────────────────── */
@@ -140,65 +120,13 @@
   display: block;
 }
 
-/* 首次试学与模型接入 */
-.welcome-flow {
-  width: min(520px, 100%);
-  padding: 24px clamp(16px, 6%, 32px);
-  gap: 22px;
-}
+/* 模型接入向导 */
 
-.welcome-intro,
-.welcome-lesson {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-}
-
-.welcome-flow .onboarding-title {
-  font-size: 36px;
-  letter-spacing: 0;
-}
-
-.welcome-flow .onboarding-copy,
-.welcome-lesson p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 14px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-
-.welcome-lesson h1 {
-  font: 600 29px/1.25 var(--font-serif);
-}
-
-.welcome-lesson .field {
-  width: 100%;
-}
-
-.welcome-example {
-  padding: 10px 12px;
-  border-left: 2px solid var(--accent);
-  background: var(--surface);
-}
-
-.welcome-paths,
-.welcome-optional,
 .guide-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.welcome-optional {
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
-}
-
-.guide-actions {
   width: 100%;
   justify-content: space-between;
 }
@@ -258,7 +186,7 @@
 .insight-card .step-copy {
   margin-top: 3px;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.6;
 }
 
@@ -291,7 +219,7 @@
   background: transparent;
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 11px;
   letter-spacing: 0.05em;
   line-height: 1;
 }
@@ -340,7 +268,7 @@
 .session-source-meta {
   margin-top: 4px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--text-3);
   overflow: hidden;
@@ -383,16 +311,6 @@
   overflow-wrap: anywhere;
 }
 
-.source-pane-body {
-  min-height: 100%;
-}
-
-@media (max-width: 900px) {
-  .panorama-pane.fork-pane {
-    display: flex;
-  }
-}
-
 /* ── 复习 ─────────────────────────────────────────────────── */
 
 .answer-saved {
@@ -417,8 +335,10 @@
   flex-wrap: wrap;
 }
 
-.review-confirm-row > div:last-child {
-  margin-left: auto;
+.review-confirm-row > div:last-child:not(.review-confirm-note) {
+  margin-inline-start: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .practice-list {
@@ -440,32 +360,27 @@
 }
 
 .question-paper .chip {
-  color: #6c6253;
-  border-color: rgba(50, 40, 30, 0.18);
-  background: rgba(255, 255, 255, 0.24);
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .question-paper .chip-plain {
-  background: transparent;
-  color: #7c7263;
+  color: var(--text-2);
 }
 
-.question-paper .chip-jade {
-  color: #3f6a55;
-  border-color: rgba(63, 106, 85, 0.28);
-  background: rgba(63, 106, 85, 0.08);
+.question-paper .chip-accent {
+  color: var(--accent-strong);
 }
 
-.question-paper .chip-amber {
-  color: #825f24;
-  border-color: rgba(130, 95, 36, 0.25);
-  background: rgba(130, 95, 36, 0.08);
+:root[data-theme='paper'] .question-paper .chip:not(.chip-plain, .chip-accent, .chip-jade, .chip-amber, .chip-danger) {
+  background: var(--paper-2);
 }
 
-.question-paper .chip-danger {
-  color: #934235;
-  border-color: rgba(147, 66, 53, 0.25);
-  background: rgba(147, 66, 53, 0.08);
+:root[data-theme='paper'] .question-paper .chip-amber {
+  color: color-mix(in srgb, var(--amber) 76%, var(--paper-text));
 }
 
 .result-seal {
@@ -532,24 +447,8 @@
 }
 
 @media (max-width: 620px) {
-  [data-runtime='browser'] .app-root {
-    padding: 12px 12px 62px;
-  }
-
-  [data-runtime='browser'] .hud-shell {
-    height: calc(100dvh - 78px);
-  }
-
-  .demo-dock {
-    max-width: calc(100vw - 16px);
-    overflow-x: auto;
-  }
 
   .session-actions .btn span {
     display: none;
-  }
-
-  .review-action-dock {
-    padding: 10px 14px;
   }
 }

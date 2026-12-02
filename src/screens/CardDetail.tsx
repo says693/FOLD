@@ -8,13 +8,12 @@ import {
   PenLine,
   Play,
   RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 
 import { Modal } from '@/components/Modal';
 import { ErrorState, Loading, Spinner } from '@/components/ui';
-import { api } from '@/lib/api';
-import { normalizeError } from '@/lib/bridge';
+import type { CardDetail, ExerciseOrigin } from '@/domain/types';
+import { normalizeError } from '@/lib/errors';
 import {
   formatDateCN,
   originDescription,
@@ -23,8 +22,8 @@ import {
   schedulerLabel,
   statusLabel,
 } from '@/lib/format';
+import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
-import type { CardDetail, ExerciseOrigin } from '@/types';
 
 const ORIGINS: ExerciseOrigin[] = ['source_exact', 'adapted', 'generated', 'unspecified'];
 
@@ -40,11 +39,13 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
   const goBack = useApp((state) => state.goBack);
   const refreshOverview = useApp((state) => state.refreshOverview);
   const toast = useApp((state) => state.toast);
+
   const [detail, setDetail] = useState<CardDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [excerpt, setExcerpt] = useState('');
@@ -66,7 +67,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const next = await api.card(cardId);
+      const next = await appService.getCard(cardId);
       applyDetail(next);
     } catch (err) {
       setError(normalizeError(err).message);
@@ -82,12 +83,14 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
   async function saveEdit() {
     if (!detail || busy) return;
     if (!question.trim() || !answer.trim()) {
+      setEditError('题目与答案都不能为空。');
       toast('error', '题目与答案都不能为空');
       return;
     }
     setBusy('save');
+    setEditError(null);
     try {
-      const result = await api.updateCard(detail.summary.id, {
+      const result = await appService.updateCard(detail.summary.id, {
         question: question.trim(),
         answer: answer.trim(),
         evidenceChunkId: detail.evidence?.id ?? null,
@@ -110,7 +113,9 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
         toast('success', '已保存');
       }
     } catch (err) {
-      toast('error', '保存失败', normalizeError(err).message);
+      const msg = normalizeError(err).message;
+      setEditError(msg);
+      toast('error', '保存失败', msg);
     } finally {
       setBusy(null);
     }
@@ -120,7 +125,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
     if (!detail || busy) return;
     setBusy('accept');
     try {
-      const next = await api.acceptCard(detail.summary.id);
+      const next = await appService.acceptCard(detail.summary.id);
       applyDetail(next);
       await refreshOverview();
       toast('success', '卡片已收下', '已加入新卡队列。到期日会从下一次复习开始计算。');
@@ -135,7 +140,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
     if (!detail || busy) return;
     setBusy('pause');
     try {
-      const next = await api.pauseCard(detail.summary.id, '手动暂停');
+      const next = await appService.pauseCard(detail.summary.id, '手动暂停');
       applyDetail(next);
       await refreshOverview();
       toast('success', '已暂停');
@@ -150,7 +155,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
     if (!detail || busy) return;
     setBusy(decision);
     try {
-      const next = await api.resolveCardRevision(detail.summary.id, decision);
+      const next = await appService.resolveCardRevision(detail.summary.id, decision);
       applyDetail(next);
       setResetOpen(false);
       await refreshOverview();
@@ -170,7 +175,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
     if (!detail || busy) return;
     setBusy('archive');
     try {
-      await api.archiveCard(detail.summary.id);
+      await appService.archiveCard(detail.summary.id);
       await refreshOverview();
       setArchiveOpen(false);
       toast('success', '卡片已归档');
@@ -184,18 +189,14 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
 
   function locateEvidence() {
     if (!detail?.evidence || !detail.summary.sourceId) return;
-    sessionStorage.setItem(
-      'fold:focus',
-      JSON.stringify({
-        sourceId: detail.summary.sourceId,
-        start: detail.evidence.startUtf16,
-        end: detail.evidence.endUtf16,
-      }),
-    );
     navigate({
       name: 'reader',
       sourceId: detail.summary.sourceId,
       revisionId: detail.evidence.revisionId,
+      focusRange: {
+        start: detail.evidence.startUtf16,
+        end: detail.evidence.endUtf16,
+      },
     });
   }
 
@@ -230,8 +231,10 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
           <button type="button" className="icon-btn" aria-label="返回" onClick={goBack}>
             <ArrowLeft size={16} />
           </button>
-          <div className="eyebrow truncate" style={{ flex: 1 }}>{summary.conceptName}</div>
-          <button type="button" className="link" style={{ fontSize: 10 }} onClick={() => navigate({ name: 'cards' })}>
+          <div className="eyebrow truncate" style={{ flex: 1 }}>
+            {summary.conceptName}
+          </div>
+          <button type="button" className="link" onClick={() => navigate({ name: 'cards' })}>
             全部卡片
           </button>
         </div>
@@ -241,7 +244,9 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
         <div className="card-detail-meta">
           <span className={`chip ${statusTone(summary.status)}`}>{statusLabel(summary.status)}</span>
           <span className="chip chip-plain">{summary.mode === 'self' ? '自评卡' : 'AI 参考'}</span>
-          <span className="chip chip-plain">{originLabel(current?.exerciseOrigin ?? summary.exerciseOrigin)}</span>
+          <span className="chip chip-plain">
+            {originLabel(current?.exerciseOrigin ?? summary.exerciseOrigin)}
+          </span>
           {summary.sourceTitle ? (
             <span className="chip">{summary.sourceTitle}</span>
           ) : (
@@ -252,19 +257,36 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
         {!editing ? (
           <div className="card-detail-actions">
             {summary.status === 'draft' ? (
-              <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(busy)} onClick={() => void accept()}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={Boolean(busy)}
+                onClick={() => void accept()}
+              >
                 {busy === 'accept' ? <Spinner size={12} /> : <Check size={13} />}
                 收下并加入队列
               </button>
             ) : null}
             {canEdit ? (
-              <button type="button" className="btn btn-sm btn-subtle" onClick={() => setEditing(true)}>
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                onClick={() => {
+                  setEditError(null);
+                  setEditing(true);
+                }}
+              >
                 <PenLine size={13} />
                 编辑题目与证据
               </button>
             ) : null}
             {summary.status === 'active' ? (
-              <button type="button" className="btn btn-sm btn-ghost" disabled={Boolean(busy)} onClick={() => void pause()}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={Boolean(busy)}
+                onClick={() => void pause()}
+              >
                 {busy === 'pause' ? <Spinner size={12} /> : <Pause size={12} />}
                 暂停
               </button>
@@ -301,11 +323,21 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
               {summary.pausedReason?.includes('来源') ? ' 原材料已被移除或变更，建议先核对下方证据与题目。' : ''}
             </p>
             <div className="decision-actions">
-              <button type="button" className="btn btn-sm btn-subtle" disabled={Boolean(busy)} onClick={() => void resolve('keep')}>
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                disabled={Boolean(busy)}
+                onClick={() => void resolve('keep')}
+              >
                 {busy === 'keep' ? <Spinner size={12} /> : <Play size={12} />}
                 保留原排期，恢复
               </button>
-              <button type="button" className="btn btn-sm btn-ghost" disabled={Boolean(busy)} onClick={() => setResetOpen(true)}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={Boolean(busy)}
+                onClick={() => setResetOpen(true)}
+              >
                 <RotateCcw size={12} />
                 重置这个概念
               </button>
@@ -319,13 +351,16 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
             <label className="field">
               <span className="field-label">
                 <span>题目</span>
-                <span className="tiny faint">修改会造成新的历史修订</span>
+                <span className="tiny faint">修改会生成新的历史修订</span>
               </span>
               <textarea
                 className="textarea"
                 style={{ minHeight: 82 }}
                 value={question}
-                onChange={(event) => setQuestion(event.target.value)}
+                onChange={(event) => {
+                  setQuestion(event.target.value);
+                  setEditError(null);
+                }}
               />
             </label>
             <label className="field">
@@ -334,7 +369,10 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
                 className="textarea"
                 style={{ minHeight: 92 }}
                 value={answer}
-                onChange={(event) => setAnswer(event.target.value)}
+                onChange={(event) => {
+                  setAnswer(event.target.value);
+                  setEditError(null);
+                }}
               />
             </label>
             <label className="field">
@@ -346,14 +384,24 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
                 className="textarea"
                 style={{ minHeight: 72 }}
                 value={excerpt}
-                onChange={(event) => setExcerpt(event.target.value)}
+                onChange={(event) => {
+                  setExcerpt(event.target.value);
+                  setEditError(null);
+                }}
                 placeholder="必须是这段原文中真实存在的文字，批改时会逐字核对。"
               />
             </label>
             <div className="form-row">
               <label className="field">
                 <span className="field-label">题目来源</span>
-                <select className="select" value={origin} onChange={(event) => setOrigin(event.target.value as ExerciseOrigin)}>
+                <select
+                  className="select"
+                  value={origin}
+                  onChange={(event) => {
+                    setOrigin(event.target.value as ExerciseOrigin);
+                    setEditError(null);
+                  }}
+                >
                   {ORIGINS.map((item) => (
                     <option key={item} value={item}>
                       {originLabel(item)}
@@ -367,11 +415,19 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
                 <input
                   className="input"
                   value={originNote}
-                  onChange={(event) => setOriginNote(event.target.value)}
+                  onChange={(event) => {
+                    setOriginNote(event.target.value);
+                    setEditError(null);
+                  }}
                   placeholder="例如：由原文新编，改动了数字"
                 />
               </label>
             </div>
+            {editError ? (
+              <div className="form-error" role="alert">
+                {editError}
+              </div>
+            ) : null}
             {detail.evidence ? (
               <div className="evidence-box" style={{ marginTop: 0 }}>
                 <div className="evidence-excerpt">“{detail.evidence.quoteExact.slice(0, 220)}”</div>
@@ -392,13 +448,19 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
                 className="btn btn-ghost"
                 onClick={() => {
                   setEditing(false);
+                  setEditError(null);
                   applyDetail(detail);
                 }}
                 disabled={Boolean(busy)}
               >
                 取消
               </button>
-              <button type="button" className="btn btn-primary" onClick={() => void saveEdit()} disabled={Boolean(busy)}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void saveEdit()}
+                disabled={Boolean(busy)}
+              >
                 {busy === 'save' ? <Spinner /> : <Check size={14} />}
                 保存修订
               </button>
@@ -406,7 +468,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
           </div>
         ) : (
           <>
-            <div className="eyebrow">Answer</div>
+            <div className="eyebrow">参考答案</div>
             <div className="detail-answer">{current?.answer ?? ''}</div>
 
             {current?.originNote ? (
@@ -418,10 +480,10 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
         )}
 
         <div className="section-head" style={{ marginTop: 24 }}>
-          <div className="eyebrow">Evidence</div>
+          <div className="eyebrow">原文证据</div>
           {detail.evidence ? (
-            <button type="button" className="link" style={{ fontSize: 10 }} onClick={locateEvidence}>
-              <BookOpen size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
+            <button type="button" className="link" onClick={locateEvidence}>
+              <BookOpen size={12} style={{ verticalAlign: -2, marginRight: 3 }} />
               定位原文
             </button>
           ) : null}
@@ -453,7 +515,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
         )}
 
         <div className="section-head" style={{ marginTop: 24 }}>
-          <div className="eyebrow">Schedule</div>
+          <div className="eyebrow">复习排期</div>
           <span className="faint tiny">调度器 {concept.scheduler}</span>
         </div>
         <div className="stat-strip" style={{ marginTop: 0 }}>
@@ -462,7 +524,9 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
             <div className="stat-value" style={{ fontSize: 17 }}>
               {concept.dueOn ? relativeDue(concept.dueOn) : '未入队'}
             </div>
-            <div className="faint tiny" style={{ marginTop: 4 }}>{concept.dueOn ?? '—'}</div>
+            <div className="faint tiny" style={{ marginTop: 4 }}>
+              {concept.dueOn ?? '—'}
+            </div>
           </div>
           <div className="stat-box">
             <div className="stat-label">当前间隔</div>
@@ -470,7 +534,9 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
               {concept.intervalDays}
               <small> 天</small>
             </div>
-            <div className="faint tiny" style={{ marginTop: 4 }}>ease {concept.ease.toFixed(2)}</div>
+            <div className="faint tiny" style={{ marginTop: 4 }}>
+              ease {concept.ease.toFixed(2)}
+            </div>
           </div>
           <div className="stat-box">
             <div className="stat-label">提取记录</div>
@@ -478,7 +544,9 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
               {concept.reps}
               <small> 次</small>
             </div>
-            <div className="faint tiny" style={{ marginTop: 4 }}>遗忘 {concept.lapses} 次</div>
+            <div className="faint tiny" style={{ marginTop: 4 }}>
+              遗忘 {concept.lapses} 次
+            </div>
           </div>
         </div>
         <p className="field-hint" style={{ marginTop: 9 }}>
@@ -490,7 +558,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
         </p>
 
         <div className="section-head" style={{ marginTop: 24 }}>
-          <div className="eyebrow">Revisions · {detail.revisions.length}</div>
+          <div className="eyebrow">修订历史 · {detail.revisions.length}</div>
           <span className="faint tiny">最新在前</span>
         </div>
         <div className="revision-list">
@@ -527,7 +595,12 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
             <button type="button" className="btn btn-ghost" onClick={() => setArchiveOpen(false)}>
               取消
             </button>
-            <button type="button" className="btn btn-danger" disabled={busy === 'archive'} onClick={() => void archive()}>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={busy === 'archive'}
+              onClick={() => void archive()}
+            >
               {busy === 'archive' ? <Spinner /> : null}
               归档
             </button>
@@ -552,7 +625,12 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
             <button type="button" className="btn btn-ghost" onClick={() => setResetOpen(false)}>
               保留原排期
             </button>
-            <button type="button" className="btn btn-danger" disabled={busy === 'reset'} onClick={() => void resolve('reset')}>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={busy === 'reset'}
+              onClick={() => void resolve('reset')}
+            >
               {busy === 'reset' ? <Spinner /> : <RotateCcw size={14} />}
               重置并恢复
             </button>

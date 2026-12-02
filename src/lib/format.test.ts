@@ -15,7 +15,7 @@ import {
   trustLabel,
   truncate,
 } from '@/lib/format';
-import { normalizeError } from '@/lib/bridge';
+import { normalizeError } from '@/lib/errors';
 
 describe('format labels', () => {
   it('maps scheduler and UI states without leaking raw ids', () => {
@@ -42,8 +42,9 @@ describe('format labels', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(2048)).toBe('2.0 KB');
     expect(formatDuration(null)).toBe('—');
-    expect(formatDuration(5_000)).toBe('0:05');
-    expect(formatDuration(65_000)).toBe('1:05');
+    expect(formatDuration(0)).toBe('00:00');
+    expect(formatDuration(5_000)).toBe('00:05');
+    expect(formatDuration(65_000)).toBe('01:05');
     expect(truncate('折页', 8)).toBe('折页');
     expect(truncate('折页是一个自学工具', 4)).toBe('折页是一…');
   });

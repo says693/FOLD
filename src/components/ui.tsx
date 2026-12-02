@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 
 export function Spinner({ size = 15 }: { size?: number }) {
-  return <LoaderCircle size={size} className="spin" aria-hidden />;
+  return <LoaderCircle size={size} className="spin" aria-hidden="true" />;
 }
 
 export function Loading({ label = '正在展开这一页…' }: { label?: string }) {
@@ -25,7 +25,7 @@ export function ErrorState({
 }) {
   return (
     <div className="empty-state" style={{ minHeight: 200 }}>
-      <CircleAlert size={28} style={{ color: 'var(--danger)', opacity: 0.8 }} />
+      <CircleAlert size={28} style={{ color: 'var(--danger)', opacity: 0.8 }} aria-hidden="true" />
       <div className="empty-title">这一页没有展开</div>
       <div className="empty-copy">{message}</div>
       {onRetry ? (
@@ -37,7 +37,11 @@ export function ErrorState({
   );
 }
 
-type IconType = ComponentType<{ size?: number | string; strokeWidth?: number | string; className?: string }>;
+type IconType = ComponentType<{
+  size?: number | string;
+  strokeWidth?: number | string;
+  className?: string;
+}>;
 
 export function EmptyState({
   icon: Icon,
@@ -52,7 +56,7 @@ export function EmptyState({
 }) {
   return (
     <div className="empty-state">
-      <Icon size={52} strokeWidth={1} />
+      <Icon size={48} strokeWidth={1.1} />
       <div className="empty-title">{title}</div>
       {copy ? <div className="empty-copy">{copy}</div> : null}
       {children ? <div className="empty-actions">{children}</div> : null}
@@ -65,11 +69,13 @@ export function NumberControl({
   onChange,
   min = 1,
   max = 999,
+  ariaLabel,
 }: {
   value: number;
   onChange: (value: number) => void;
   min?: number;
   max?: number;
+  ariaLabel?: string;
 }) {
   return (
     <div className="number-control">
@@ -81,7 +87,23 @@ export function NumberControl({
       >
         −
       </button>
-      <span>{value}</span>
+      <span className="sr-only" aria-hidden="true">
+        {value}
+      </span>
+      <input
+        type="number"
+        className="number-control-input"
+        aria-label={ariaLabel ?? '数值'}
+        min={min}
+        max={max}
+        value={value}
+        onChange={(event) => {
+          const parsed = Number(event.target.value);
+          if (Number.isFinite(parsed)) {
+            onChange(Math.max(min, Math.min(max, Math.round(parsed))));
+          }
+        }}
+      />
       <button
         type="button"
         aria-label="增加"

@@ -12,13 +12,14 @@ import {
 
 import { BrandMark } from '@/components/BrandMark';
 import { Spinner } from '@/components/ui';
-import { normalizeError } from '@/lib/bridge';
-import { guidedStudy, type GuidedRun, type GuidedSourceProof } from '@/lib/guided-study';
+import type { GuidedRun, GuidedSourceProof } from '@/domain/types';
+import { normalizeError } from '@/lib/errors';
+import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
 
 import '@/styles/guided-study.css';
 
-const DRAFT_DELAY = 400;
+const DRAFT_DELAY = 350;
 const DONE_REFRESH_INTERVAL = 60_000;
 const ANSWER_LIMIT = 2500;
 type DraftState = 'idle' | 'pending' | 'saving' | 'saved' | 'failed';
@@ -40,6 +41,7 @@ export function StudyScreen() {
   const [confirmSwitch, setConfirmSwitch] = useState(false);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
+
   const active = useRef(true);
   const request = useRef(false);
   const actionVersion = useRef(0);
@@ -56,8 +58,9 @@ export function StudyScreen() {
 
   function applyRun(next: GuidedRun | null) {
     cancelDraftTimer();
-    const text = next?.stage === 'question' ? next.draft ?? '' : '';
-    activeDraft.current = next?.stage === 'question' ? { attemptId: next.attemptId, text, saved: text } : null;
+    const text = next?.stage === 'question' ? (next.draft ?? '') : '';
+    activeDraft.current =
+      next?.stage === 'question' ? { attemptId: next.attemptId, text, saved: text } : null;
     setDraft(text);
     setDraftState(text ? 'saved' : 'idle');
     setRun(next);
@@ -68,7 +71,7 @@ export function StudyScreen() {
     let mounted = true;
     setLoading(true);
     setLoadError('');
-    void guidedStudy.getRun().then(
+    void appService.guidedGetRun().then(
       (next) => {
         if (!mounted) return;
         applyRun(next);
@@ -102,17 +105,30 @@ export function StudyScreen() {
       const version = actionVersion.current;
       refreshing = true;
       try {
-        const next = await guidedStudy.getRun();
-        if (disposed || request.current || version !== actionVersion.current ||
-            next?.stage !== 'done' || next.lesson.id !== doneLessonId) return;
+        const next = await appService.guidedGetRun();
+        if (
+          disposed ||
+          request.current ||
+          version !== actionVersion.current ||
+          next?.stage !== 'done' ||
+          next.lesson.id !== doneLessonId
+        ) {
+          return;
+        }
         const { nextDueLabel, reviewAvailable } = next;
         setRun((current) => {
-          if (current?.stage !== 'done' || current.lesson.id !== doneLessonId ||
-              (current.nextDueLabel === nextDueLabel && current.reviewAvailable === reviewAvailable)) return current;
+          if (
+            current?.stage !== 'done' ||
+            current.lesson.id !== doneLessonId ||
+            (current.nextDueLabel === nextDueLabel &&
+              current.reviewAvailable === reviewAvailable)
+          ) {
+            return current;
+          }
           return { ...current, nextDueLabel, reviewAvailable };
         });
       } catch {
-        // Keep the last saved completion visible if a background read fails.
+        // Keep last completion visible on transient read failure
       } finally {
         refreshing = false;
       }
@@ -138,10 +154,10 @@ export function StudyScreen() {
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (event.key === '1' && compareRun.answer !== null) {
         event.preventDefault();
-        void act(() => guidedStudy.confirmAnswer({ attemptId: compareRun.attemptId, grade: 2 }));
+        void act(() => appService.guidedConfirmAnswer(compareRun.attemptId, 2), false, true);
       } else if (event.key === '2') {
         event.preventDefault();
-        void act(() => guidedStudy.confirmAnswer({ attemptId: compareRun.attemptId, grade: 0 }));
+        void act(() => appService.guidedConfirmAnswer(compareRun.attemptId, 0), false, true);
       }
     }
     window.addEventListener('keydown', onKey);
@@ -155,22 +171,34 @@ export function StudyScreen() {
     const { attemptId, text } = captured;
     draftWrites.current = draftWrites.current.then(async () => {
       const current = activeDraft.current;
-      if (!active.current || request.current || !current ||
-          current.attemptId !== attemptId || current.text !== text) return;
+      if (
+        !active.current ||
+        request.current ||
+        !current ||
+        current.attemptId !== attemptId ||
+        current.text !== text
+      ) {
+        return;
+      }
       if (current.saved === text) {
         setDraftState(text ? 'saved' : 'idle');
         return;
       }
       setDraftState('saving');
       try {
-        await guidedStudy.saveDraft({ attemptId, draft: text });
+        await appService.guidedSaveDraft(attemptId, text);
         const latest = activeDraft.current;
         if (!active.current || latest?.attemptId !== attemptId) return;
         latest.saved = text;
         if (latest.text === text) setDraftState(text ? 'saved' : 'idle');
       } catch {
-        if (active.current && activeDraft.current?.attemptId === attemptId &&
-            activeDraft.current.text === text) setDraftState('failed');
+        if (
+          active.current &&
+          activeDraft.current?.attemptId === attemptId &&
+          activeDraft.current.text === text
+        ) {
+          setDraftState('failed');
+        }
       }
     });
   }
@@ -184,7 +212,7 @@ export function StudyScreen() {
     draftTimer.current = window.setTimeout(saveCurrentDraft, DRAFT_DELAY);
   }
 
-  async function act(operation: () => Promise<GuidedRun>, submit = false) {
+  async function act(operation: () => Promise<GuidedRun>, submit = false, syncOverview = false) {
     if (request.current) return;
     request.current = true;
     actionVersion.current += 1;
@@ -196,6 +224,9 @@ export function StudyScreen() {
       if (submit) await draftWrites.current;
       const next = await operation();
       if (active.current) applyRun(next);
+      if (syncOverview) {
+        await refreshAll();
+      }
     } catch (reason) {
       failed = true;
       if (active.current) setError(normalizeError(reason).message);
@@ -211,7 +242,7 @@ export function StudyScreen() {
   function submitDraftAnswer() {
     const answer = draft.trim();
     if (run?.stage !== 'question' || !answer) return;
-    void act(() => guidedStudy.submitAnswer({ attemptId: run.attemptId, answer }), true);
+    void act(() => appService.guidedSubmitAnswer(run.attemptId, answer), true);
   }
 
   function checkAnswer(event: FormEvent<HTMLFormElement>) {
@@ -230,7 +261,7 @@ export function StudyScreen() {
     setResetting(true);
     setError('');
     try {
-      await guidedStudy.reset();
+      await appService.guidedReset();
       await refreshAll();
       navigate({ name: 'onboarding' }, { replace: true });
     } catch (reason) {
@@ -244,7 +275,11 @@ export function StudyScreen() {
     ? 0
     : run.stage === 'done'
       ? 100
-      : Math.round(((run.current - (run.stage === 'read' ? 0.65 : run.stage === 'question' ? 0.35 : 0.1)) / Math.max(1, run.total)) * 100);
+      : Math.round(
+          ((run.current - (run.stage === 'read' ? 0.65 : run.stage === 'question' ? 0.35 : 0.1)) /
+            Math.max(1, run.total)) *
+            100,
+        );
 
   const topbar = (
     <div className="guided-topbar">
@@ -254,7 +289,10 @@ export function StudyScreen() {
         <span className="guided-brand-wordmark">FOLD</span>
       </div>
       <div className="guided-progress-track" aria-hidden="true">
-        <div className="guided-progress-fill" style={{ width: `${Math.max(8, progressPercent)}%` }} />
+        <div
+          className="guided-progress-fill"
+          style={{ width: `${Math.max(8, progressPercent)}%` }}
+        />
       </div>
       <div className="guided-util-actions">
         <button
@@ -263,7 +301,11 @@ export function StudyScreen() {
           aria-label={theme === 'ink' ? '切换为纸色主题' : '切换为墨色主题'}
           onClick={() => void setTheme(theme === 'ink' ? 'paper' : 'ink')}
         >
-          {theme === 'ink' ? <Sun size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
+          {theme === 'ink' ? (
+            <Sun size={13} aria-hidden="true" />
+          ) : (
+            <Moon size={13} aria-hidden="true" />
+          )}
           {theme === 'ink' ? '纸色' : '墨色'}
         </button>
         {run ? (
@@ -292,27 +334,49 @@ export function StudyScreen() {
         {topbar}
         <div className="guided-layout">
           <section className="guided-step">
-            <h1 ref={stageTitle} tabIndex={-1}>{loading ? '打开学习' : loadError ? '未能打开学习进度' : '还没有准备好的课程'}</h1>
+            <h1 ref={stageTitle} tabIndex={-1}>
+              {loading ? '打开学习' : loadError ? '未能打开学习进度' : '还没有准备好的课程'}
+            </h1>
             {loading ? (
-              <p className="guided-status" role="status"><Spinner /> 正在读取本机学习进度</p>
+              <p className="guided-status" role="status">
+                <Spinner /> 正在读取浏览器学习进度
+              </p>
             ) : loadError ? (
               <>
-                <p className="guided-error" role="alert">{loadError}</p>
+                <p className="guided-error" role="alert">
+                  {loadError}
+                </p>
                 <div className="guided-actions">
-                  <button type="button" className="btn btn-primary" onClick={() => setLoadVersion((value) => value + 1)}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setLoadVersion((value) => value + 1)}
+                  >
                     重新读取
                   </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => void enterWorkbench()}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void enterWorkbench()}
+                  >
                     进入完整工作台
                   </button>
                 </div>
               </>
             ) : (
               <div className="guided-actions">
-                <button type="button" className="btn btn-primary" onClick={() => navigate({ name: 'onboarding' }, { replace: true })}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => navigate({ name: 'onboarding' }, { replace: true })}
+                >
                   准备一节课 <ArrowRight size={15} aria-hidden="true" />
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => void enterWorkbench()}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void enterWorkbench()}
+                >
                   进入完整工作台
                 </button>
               </div>
@@ -330,9 +394,15 @@ export function StudyScreen() {
         <header className="guided-study-header">
           <div>
             <h1 className="guided-lesson-title">{run.lesson.title}</h1>
-            {run.lesson.topic !== run.lesson.title ? <p className="guided-muted">{run.lesson.topic}</p> : null}
+            {run.lesson.topic !== run.lesson.title ? (
+              <p className="guided-muted">{run.lesson.topic}</p>
+            ) : null}
           </div>
-          {run.stage !== 'done' ? <span className="guided-count">{run.current} / {run.total}</span> : null}
+          {run.stage !== 'done' ? (
+            <span className="guided-count">
+              {run.current} / {run.total}
+            </span>
+          ) : null}
         </header>
 
         {run.lesson.overview ? (
@@ -360,10 +430,19 @@ export function StudyScreen() {
           <div className="guided-overview-card" role="region" aria-label="确认切换主题">
             <p className="guided-lesson-copy">确定放弃当前课节进度并选择新主题吗？</p>
             <div className="guided-actions" style={{ marginTop: 10 }}>
-              <button type="button" className="btn btn-danger btn-sm" disabled={resetting} onClick={() => void switchTopic()}>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={resetting}
+                onClick={() => void switchTopic()}
+              >
                 {resetting ? <Spinner /> : <PlusCircle size={14} aria-hidden="true" />} 确认换个主题
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmSwitch(false)}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setConfirmSwitch(false)}
+              >
                 继续学习当前课
               </button>
             </div>
@@ -373,7 +452,9 @@ export function StudyScreen() {
         <section className="guided-step" aria-labelledby="guided-stage-title" aria-busy={busy}>
           {run.stage === 'read' ? (
             <>
-              <h2 id="guided-stage-title" ref={stageTitle} tabIndex={-1}>讲解</h2>
+              <h2 id="guided-stage-title" ref={stageTitle} tabIndex={-1}>
+                讲解
+              </h2>
               <p className="guided-lesson-copy">{run.explanation}</p>
               <div className="guided-example">
                 <h3>例子</h3>
@@ -382,14 +463,23 @@ export function StudyScreen() {
               <StudySource source={run.source} />
               <StudyError error={error} />
               <div className="guided-actions">
-                <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void act(() => guidedStudy.startQuestion(run.lesson.id, run.cardId))}>
+                <button
+                  className="btn btn-primary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(() => appService.guidedStartQuestion(run.lesson.id, run.cardId))
+                  }
+                >
                   {busy ? <Spinner /> : <ArrowRight size={15} aria-hidden="true" />} 答一题
                 </button>
               </div>
             </>
           ) : run.stage === 'question' ? (
             <form className="guided-form" onSubmit={checkAnswer}>
-              <h2 id="guided-stage-title" ref={stageTitle} tabIndex={-1}>想一想</h2>
+              <h2 id="guided-stage-title" ref={stageTitle} tabIndex={-1}>
+                想一想
+              </h2>
               <p className="guided-prompt">{run.prompt}</p>
               <label className="guided-field" htmlFor="guided-answer">
                 你的答案
@@ -411,67 +501,150 @@ export function StudyScreen() {
                   }}
                 />
               </label>
-              <span id="guided-answer-hint" className="guided-muted">按 Ctrl / ⌘ + Enter 可快速提交。</span>
+              <span id="guided-answer-hint" className="guided-muted">
+                按 Ctrl / ⌘ + Enter 可快速提交。
+              </span>
               <div className="guided-draft">
-                <p className={draftState === 'failed' ? 'guided-error' : 'guided-muted'} role={draftState === 'failed' ? 'alert' : 'status'}>
-                  {draftState === 'saved' ? '草稿已保存'
-                    : draftState === 'failed' ? '草稿未保存'
-                      : draftState === 'saving' || draftState === 'pending' ? '草稿正在保存…' : ''}
+                <p
+                  className={draftState === 'failed' ? 'guided-error' : 'guided-muted'}
+                  role={draftState === 'failed' ? 'alert' : 'status'}
+                >
+                  {draftState === 'saved'
+                    ? '草稿已保存'
+                    : draftState === 'failed'
+                      ? '草稿未保存'
+                      : draftState === 'saving' || draftState === 'pending'
+                        ? '草稿正在保存…'
+                        : ''}
                 </p>
                 {draftState === 'failed' ? (
-                  <button className="btn btn-ghost btn-sm" type="button" onClick={saveCurrentDraft} disabled={busy}>重新保存草稿</button>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    type="button"
+                    onClick={saveCurrentDraft}
+                    disabled={busy}
+                  >
+                    重新保存草稿
+                  </button>
                 ) : null}
               </div>
               <StudyError error={error} />
               <div className="guided-actions">
-                <button className="btn btn-primary" type="submit" disabled={busy || !draft.trim()}>
+                <button
+                  className="btn btn-primary"
+                  type="submit"
+                  disabled={busy || !draft.trim()}
+                >
                   {busy ? <Spinner /> : <ArrowRight size={15} aria-hidden="true" />} 看答案
                 </button>
-                <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => void act(() => guidedStudy.submitAnswer({ attemptId: run.attemptId, answer: null }), true)}>
+                <button
+                  className="btn btn-ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(() => appService.guidedSubmitAnswer(run.attemptId, null), true)
+                  }
+                >
                   想不起来
                 </button>
               </div>
             </form>
           ) : run.stage === 'compare' ? (
             <>
-              <h2 id="guided-stage-title" ref={stageTitle} tabIndex={-1}>核对答案</h2>
+              <h2 id="guided-stage-title" ref={stageTitle} tabIndex={-1}>
+                核对答案
+              </h2>
               <p className="guided-prompt">{run.prompt}</p>
               <dl className="guided-compare">
-                <div><dt>你的答案</dt><dd>{run.answer ?? '想不起来'}</dd></div>
-                <div><dt>参考答案</dt><dd>{run.referenceAnswer}</dd></div>
+                <div>
+                  <dt>你的答案</dt>
+                  <dd>{run.answer ?? '想不起来'}</dd>
+                </div>
+                <div>
+                  <dt>参考答案</dt>
+                  <dd>{run.referenceAnswer}</dd>
+                </div>
               </dl>
               {run.correction ? <p className="guided-lesson-copy">{run.correction}</p> : null}
               <StudySource source={run.source} />
               <StudyError error={error} />
               <div className="guided-actions">
                 {run.answer === null ? (
-                  <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void act(() => guidedStudy.confirmAnswer({ attemptId: run.attemptId, grade: 0 }))}>
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void act(
+                        () => appService.guidedConfirmAnswer(run.attemptId, 0),
+                        false,
+                        true,
+                      )
+                    }
+                  >
                     {busy ? <Spinner /> : <ArrowRight size={15} aria-hidden="true" />} 下次再练
                   </button>
                 ) : (
                   <>
-                    <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void act(() => guidedStudy.confirmAnswer({ attemptId: run.attemptId, grade: 2 }))}>
+                    <button
+                      className="btn btn-primary"
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(
+                          () => appService.guidedConfirmAnswer(run.attemptId, 2),
+                          false,
+                          true,
+                        )
+                      }
+                    >
                       {busy ? <Spinner /> : <Check size={15} aria-hidden="true" />} 我答对了
                     </button>
-                    <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => void act(() => guidedStudy.confirmAnswer({ attemptId: run.attemptId, grade: 0 }))}>
+                    <button
+                      className="btn btn-ghost"
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(
+                          () => appService.guidedConfirmAnswer(run.attemptId, 0),
+                          false,
+                          true,
+                        )
+                      }
+                    >
                       我需要再练
                     </button>
                   </>
                 )}
               </div>
               <p className="guided-muted">
-                {run.answer === null ? '快捷键：按 2 确认下次再练' : '快捷键：按 1 我答对了 · 按 2 我需要再练'}
+                {run.answer === null
+                  ? '快捷键：按 2 确认下次再练'
+                  : '快捷键：按 1 我答对了 · 按 2 我需要再练'}
               </p>
             </>
           ) : (
             <>
-              <h2 id="guided-stage-title" ref={stageTitle} tabIndex={-1}>本节完成</h2>
-              <p className="guided-ready-title"><Check size={18} aria-hidden="true" /> 已保存 {run.completed} 题</p>
-              {run.nextDueLabel ? <p className="guided-muted">下次复习：{run.nextDueLabel}</p> : null}
+              <h2 id="guided-stage-title" ref={stageTitle} tabIndex={-1}>
+                本节完成
+              </h2>
+              <p className="guided-ready-title">
+                <Check size={18} aria-hidden="true" /> 已保存 {run.completed} 题
+              </p>
+              {run.nextDueLabel ? (
+                <p className="guided-muted">下次复习：{run.nextDueLabel}</p>
+              ) : null}
               <StudyError error={error} />
               <div className="guided-done-actions">
                 {run.reviewAvailable ? (
-                  <button className="btn btn-primary" type="button" disabled={busy || resetting} onClick={() => void act(() => guidedStudy.beginReview(run.lesson.id))}>
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    disabled={busy || resetting}
+                    onClick={() =>
+                      void act(() => appService.guidedBeginReview(run.lesson.id))
+                    }
+                  >
                     {busy ? <Spinner /> : <RotateCcw size={15} aria-hidden="true" />} 开始复习
                   </button>
                 ) : null}
@@ -483,7 +656,12 @@ export function StudyScreen() {
                 >
                   {resetting ? <Spinner /> : <PlusCircle size={15} aria-hidden="true" />} 学习新主题
                 </button>
-                <button className="btn btn-ghost" type="button" disabled={busy || resetting} onClick={() => void enterWorkbench()}>
+                <button
+                  className="btn btn-ghost"
+                  type="button"
+                  disabled={busy || resetting}
+                  onClick={() => void enterWorkbench()}
+                >
                   <LayoutGrid size={15} aria-hidden="true" /> 进入完整工作台
                 </button>
               </div>
@@ -499,7 +677,9 @@ function StudySource({ source }: { source?: GuidedSourceProof }) {
   if (!source) return null;
   return (
     <details className="guided-details guided-study-source">
-      <summary><BookOpen size={13} aria-hidden="true" /> 资料出处</summary>
+      <summary>
+        <BookOpen size={13} aria-hidden="true" /> 资料出处
+      </summary>
       <p>{source.label}</p>
       {source.excerpt ? (
         <>
@@ -511,7 +691,9 @@ function StudySource({ source }: { source?: GuidedSourceProof }) {
       {source.material ? (
         <>
           <p className="guided-muted">完整本地笔记</p>
-          <pre tabIndex={0} aria-label="完整本地笔记">{source.material}</pre>
+          <pre tabIndex={0} aria-label="完整本地笔记">
+            {source.material}
+          </pre>
         </>
       ) : null}
     </details>
@@ -519,5 +701,9 @@ function StudySource({ source }: { source?: GuidedSourceProof }) {
 }
 
 function StudyError({ error }: { error: string }) {
-  return error ? <p className="guided-error" role="alert">{error}</p> : null;
+  return error ? (
+    <p className="guided-error" role="alert">
+      {error}
+    </p>
+  ) : null;
 }

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Archive,
-  CheckCircle2,
   FileSearch,
   Layers,
   Pause,
@@ -12,15 +11,11 @@ import {
 
 import { Modal } from '@/components/Modal';
 import { EmptyState, ErrorState, Field, Loading, Spinner } from '@/components/ui';
-import { api } from '@/lib/api';
-import { normalizeError } from '@/lib/bridge';
-import {
-  originLabel,
-  relativeDue,
-  statusLabel,
-} from '@/lib/format';
+import type { CardSummary } from '@/domain/types';
+import { normalizeError } from '@/lib/errors';
+import { originLabel, relativeDue, statusLabel } from '@/lib/format';
+import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
-import type { CardSummary } from '@/types';
 
 const FILTERS: { key: string; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -43,23 +38,32 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const refreshOverview = useApp((state) => state.refreshOverview);
   const markOnboarded = useApp((state) => state.markOnboarded);
   const toast = useApp((state) => state.toast);
+
   const [filter, setFilter] = useState(initialStatus ?? 'all');
   const [cards, setCards] = useState<CardSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingArchive, setPendingArchive] = useState<CardSummary | null>(null);
+
   const [manualOpen, setManualOpen] = useState(false);
   const [manualBusy, setManualBusy] = useState(false);
   const [manualConcept, setManualConcept] = useState('');
   const [manualQuestion, setManualQuestion] = useState('');
   const [manualAnswer, setManualAnswer] = useState('');
+  const [manualError, setManualError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialStatus) {
+      setFilter(initialStatus);
+    }
+  }, [initialStatus]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const rows = await api.listCards(filter === 'all' ? undefined : filter);
+      const rows = await appService.listCards(filter === 'all' ? undefined : filter);
       setCards(rows);
     } catch (err) {
       setError(normalizeError(err).message);
@@ -76,7 +80,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   async function pause(card: CardSummary) {
     setBusyId(card.id);
     try {
-      await api.pauseCard(card.id, '手动暂停');
+      await appService.pauseCard(card.id, '手动暂停');
       await Promise.all([load(), refreshOverview()]);
       toast('success', '卡片已暂停', '排期保留；恢复后按原来的到期日继续。');
     } catch (err) {
@@ -94,7 +98,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
     }
     setBusyId(card.id);
     try {
-      await api.resolveCardRevision(card.id, 'keep');
+      await appService.resolveCardRevision(card.id, 'keep');
       await Promise.all([load(), refreshOverview()]);
       toast('success', '卡片已恢复', '保留了原来的概念排期。');
     } catch (err) {
@@ -108,18 +112,21 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
     setManualConcept('');
     setManualQuestion('');
     setManualAnswer('');
+    setManualError(null);
     setManualOpen(true);
   }
 
   async function createManual() {
     if (manualBusy) return;
     if (!manualConcept.trim() || !manualQuestion.trim() || !manualAnswer.trim()) {
+      setManualError('概念名、题目与参考答案都不能为空。');
       toast('info', '还差一点', '概念名、题目与参考答案都需要填写。');
       return;
     }
     setManualBusy(true);
+    setManualError(null);
     try {
-      const detail = await api.createCardDraft({
+      const detail = await appService.createCardDraft({
         conceptName: manualConcept.trim(),
         question: manualQuestion.trim(),
         answer: manualAnswer.trim(),
@@ -135,7 +142,9 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
       toast('success', '已保存为自评草稿', '还没有进入队列。检查题目与答案后，再点「收下」。');
       navigate({ name: 'card', cardId: detail.summary.id });
     } catch (err) {
-      toast('error', '没有保存', normalizeError(err).message);
+      const msg = normalizeError(err).message;
+      setManualError(msg);
+      toast('error', '没有保存', msg);
     } finally {
       setManualBusy(false);
     }
@@ -145,7 +154,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
     if (!pendingArchive || busyId) return;
     setBusyId(pendingArchive.id);
     try {
-      await api.archiveCard(pendingArchive.id);
+      await appService.archiveCard(pendingArchive.id);
       setPendingArchive(null);
       await Promise.all([load(), refreshOverview()]);
       toast('success', '卡片已归档', '历史修订与复习记录保留，不再进入队列。');
@@ -161,7 +170,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
       <div className="cards-head">
         <div className="library-title-row">
           <div>
-            <div className="eyebrow">Cards · {overview?.activeCards ?? 0} 张启用</div>
+            <div className="eyebrow">卡片库 · {overview?.activeCards ?? 0} 张启用</div>
             <h1 className="cards-title" style={{ marginTop: 6 }}>
               卡片
             </h1>
@@ -216,7 +225,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
             }
             copy={
               filter === 'all'
-                ? '先读一段原文，选中一句话，在分叉里把解释收成草稿。你也可以在卡片编辑页手写一张带证据的卡。'
+                ? '先读一段原文，选中一句话，在分叉里把解释收成草稿。你也可以手写一张个人自评卡。'
                 : '换一个筛选，或从原文开始生成一张新卡。'
             }
           >
@@ -239,7 +248,9 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
                   onClick={() => navigate({ name: 'card', cardId: card.id })}
                 >
                   <span className="card-row-question">{card.question}</span>
-                  <span className="card-row-excerpt">{card.evidenceExcerpt}</span>
+                  {card.evidenceExcerpt ? (
+                    <span className="card-row-excerpt">{card.evidenceExcerpt}</span>
+                  ) : null}
                   <span className="card-row-meta">
                     <span className={`chip ${statusTone(card.status)}`}>{statusLabel(card.status)}</span>
                     <span className="chip chip-plain">{card.mode === 'self' ? '自评' : 'AI 参考'}</span>
@@ -338,7 +349,10 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
             <input
               className="input"
               value={manualConcept}
-              onChange={(event) => setManualConcept(event.target.value)}
+              onChange={(event) => {
+                setManualConcept(event.target.value);
+                setManualError(null);
+              }}
               placeholder="例如：登记顺序"
               autoFocus
             />
@@ -348,7 +362,10 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               className="textarea"
               rows={3}
               value={manualQuestion}
-              onChange={(event) => setManualQuestion(event.target.value)}
+              onChange={(event) => {
+                setManualQuestion(event.target.value);
+                setManualError(null);
+              }}
               placeholder="例如：在材料 A 的版本 1 中，条目何时从蓝色盒移到绿色盒？"
             />
           </Field>
@@ -357,10 +374,18 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               className="textarea"
               rows={3}
               value={manualAnswer}
-              onChange={(event) => setManualAnswer(event.target.value)}
+              onChange={(event) => {
+                setManualAnswer(event.target.value);
+                setManualError(null);
+              }}
               placeholder="例如：登记完成后。"
             />
           </Field>
+          {manualError ? (
+            <div className="form-error" role="alert">
+              {manualError}
+            </div>
+          ) : null}
           <div className="settings-note">
             这张卡没有绑定原文证据，因此只能作为个人自评使用；AI 不会替它评分，也不会伪装成已核实的事实。
           </div>

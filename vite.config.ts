@@ -14,12 +14,18 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     host: '127.0.0.1',
-    watch: {
-      ignored: ['**/src-tauri/**'],
-    },
   },
   build: {
     target: 'chrome105',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (/\/node_modules\/(react|react-dom|zustand)\//.test(id)) return 'react-vendor';
+          if (/\/node_modules\/(markdown-it|dompurify)\//.test(id)) return 'markdown-vendor';
+          if (/\/node_modules\/lucide-react\//.test(id)) return 'icons-vendor';
+        },
+      },
+    },
   },
 });

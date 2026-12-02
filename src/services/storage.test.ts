@@ -1,0 +1,603 @@
+import { describe, expect, it } from 'vitest';
+
+import { parseGradeResult } from '../domain/cards';
+import { findCatalogSources } from '../domain/study-catalog';
+import { simulateGuidedLesson } from './llm';
+import { resetDemoWorkspace, seedDemoWorkspace } from './seed';
+import {
+  FoldRepository,
+  createAutoDriver,
+  createLocalStorageDriver,
+  createMemoryCredentialStore,
+  createMemoryDriver,
+} from './storage';
+
+function makeRepo(nowIso = '2026-11-15T08:00:00Z') {
+  let current = new Date(nowIso);
+  const driver = createMemoryDriver();
+  const credentials = createMemoryCredentialStore();
+  const repo = new FoldRepository({
+    driver,
+    credentialStore: credentials,
+    now: () => current,
+  });
+  return {
+    repo,
+    driver,
+    credentials,
+    setNow: (iso: string) => {
+      current = new Date(iso);
+    },
+  };
+}
+
+describe('FoldRepository storage drivers & clean init', () => {
+  it('starts completely empty with zero auto-seeding and supports explicit demo seed/reset', async () => {
+    const { repo } = makeRepo();
+    expect(await repo.listSources()).toEqual([]);
+    expect(await repo.listCards()).toEqual([]);
+    expect(await repo.getGuidedRun()).toBeNull();
+
+    await seedDemoWorkspace(repo);
+    const sources = await repo.listSources();
+    expect(sources.length).toBe(3);
+
+    await resetDemoWorkspace(repo);
+    expect(await repo.listSources()).toEqual([]);
+    expect(await repo.listCards()).toEqual([]);
+  });
+
+  it('falls back gracefully through auto-driver and localStorage driver', async () => {
+    const autoDriver = createAutoDriver();
+    expect(autoDriver.kind).toBe('memory'); // Vitest node environment has no indexedDB/localStorage
+
+    const storeMap = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => storeMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storeMap.set(k, v);
+      },
+      removeItem: (k: string) => {
+        storeMap.delete(k);
+      },
+      clear: () => storeMap.clear(),
+      key: () => null,
+      length: 0,
+    } as Storage;
+
+    const prevLs = (globalThis as Record<string, unknown>).localStorage;
+    (globalThis as Record<string, unknown>).localStorage = fakeStorage;
+    try {
+      const lsDriver = createLocalStorageDriver('fold:test:v1');
+      const repo = new FoldRepository({ driver: lsDriver, credentialStore: createMemoryCredentialStore() });
+      await repo.importSource({ title: '测试持久化', kind: 'md', text: '一段原文。' });
+      const readBack = await lsDriver.read();
+      expect(readBack?.sources[0].title).toBe('测试持久化');
+    } finally {
+      if (prevLs === undefined) {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      } else {
+        (globalThis as Record<string, unknown>).localStorage = prevLs;
+      }
+    }
+  });
+});
+
+describe('source imports', () => {
+  it('creates two evidence chunks for two body passages while retaining the source heading and exact offsets', async () => {
+    const { repo } = makeRepo();
+    const text = '# 热力学笔记\n\n系统内能的变化等于传入系统的热量与外界对系统所做功之和。\n\n第二段：孤立系统的总能量保持守恒。';
+    const detail = await repo.importSource({ title: '热力学第一定律笔记', kind: 'md', text });
+    expect(detail.revision.content).toBe(text);
+    expect(detail.chunks.map((chunk) => chunk.quoteExact)).toEqual([
+      '系统内能的变化等于传入系统的热量与外界对系统所做功之和。',
+      '第二段：孤立系统的总能量保持守恒。',
+    ]);
+    for (const chunk of detail.chunks) {
+      expect(chunk.heading).toBe('热力学笔记');
+      expect(text.slice(chunk.startUtf16, chunk.endUtf16)).toBe(chunk.quoteExact);
+    }
+    expect((await repo.getSource(detail.source.id)).chunks).toEqual(detail.chunks);
+  });
+
+  it('rejects content over 2 million characters without creating a source', async () => {
+    const { repo } = makeRepo();
+
+    await expect(repo.importSource({ title: '超长资料', kind: 'txt', text: '甲'.repeat(2_000_001) }))
+      .rejects.toMatchObject({
+        code: 'content_too_large',
+        message: '导入内容超过 200 万字符上限，请拆分为多个来源。',
+      });
+    expect(await repo.listSources()).toEqual([]);
+  });
+
+  it('returns the latest revision and its chunks when replacement content is identical', async () => {
+    const { repo } = makeRepo();
+    const title = '守恒定律';
+    const text = '能量既不会凭空产生，也不会凭空消失。';
+    const original = await repo.importSource({ title, kind: 'txt', text });
+
+    const repeated = await repo.importSource({
+      title,
+      kind: 'txt',
+      text,
+      label: '新修订',
+      replaceSourceId: original.source.id,
+    });
+
+    expect(repeated.source.currentRevisionNo).toBe(1);
+    expect(repeated.revision).toEqual(original.revision);
+    expect(repeated.revisions).toEqual(original.revisions);
+    expect(repeated.chunks).toEqual(original.chunks);
+  });
+});
+
+describe('listAnnotations deduplication (fixing 6x SQL Cartesian bug)', () => {
+  it('returns distinct sessions + current card revision only (2 sessions x 3 card revisions => 3 rows, not 6)', async () => {
+    const { repo } = makeRepo();
+    const detail = await repo.importSource({
+      title: '青石镇档案室',
+      kind: 'md',
+      text: '登记完成后从蓝色盒移入绿色盒。',
+    });
+    const chunkId = detail.chunks[0].id;
+
+    await repo.createSession({ chunkId, name: '线索 1', intent: 'learn' });
+    await repo.createSession({ chunkId, name: '线索 2', intent: 'review' });
+
+    const draft = await repo.createCardDraft({
+      conceptName: '移盒时点',
+      question: '何时移入绿色盒？',
+      answer: '登记完成后。',
+      evidenceChunkId: chunkId,
+      evidenceExcerpt: '登记完成后从蓝色盒移入绿色盒。',
+      exerciseOrigin: 'generated',
+      originNote: null,
+      mode: 'ai',
+      sessionId: null,
+    });
+    await repo.acceptCard(draft.summary.id);
+
+    // Edit the card twice to produce 3 card_revisions all referencing chunkId
+    await repo.updateCard(draft.summary.id, {
+      question: '在材料 A 中何时移入绿色盒？',
+      answer: '登记完成后。',
+      evidenceChunkId: chunkId,
+      evidenceExcerpt: '登记完成后从蓝色盒移入绿色盒。',
+      exerciseOrigin: 'generated',
+      originNote: null,
+    });
+    await repo.resolveCardRevision(draft.summary.id, 'keep');
+    await repo.updateCard(draft.summary.id, {
+      question: '版本 1 中条目何时移入绿色盒？',
+      answer: '登记完成后。',
+      evidenceChunkId: chunkId,
+      evidenceExcerpt: '登记完成后从蓝色盒移入绿色盒。',
+      exerciseOrigin: 'generated',
+      originNote: null,
+    });
+    await repo.resolveCardRevision(draft.summary.id, 'keep');
+
+    const annotations = await repo.listAnnotations(detail.source.id, detail.revision.id);
+    expect(annotations).toHaveLength(3);
+    expect(annotations.filter((a) => a.kind === 'session')).toHaveLength(2);
+    const cardAnnotations = annotations.filter((a) => a.kind === 'card');
+    expect(cardAnnotations).toHaveLength(1);
+    expect(cardAnnotations[0].cardQuestion).toBe('版本 1 中条目何时移入绿色盒？');
+  });
+});
+
+describe('Blind recall, frozen revision, confirmReview gates & idempotency', () => {
+  async function setupActiveCard(repo: FoldRepository, mode: 'ai' | 'self' = 'ai') {
+    const src = await repo.importSource({
+      title: '青石镇档案室',
+      kind: 'md',
+      text: '管理员先核对编号，再将条目登记，登记完成后从蓝色盒移入绿色盒。',
+    });
+    const chunk = src.chunks[0];
+    const draft = await repo.createCardDraft({
+      conceptName: '移盒时点',
+      question: '条目何时移入绿色盒？',
+      answer: '登记完成后。',
+      evidenceChunkId: chunk.id,
+      evidenceExcerpt: '登记完成后从蓝色盒移入绿色盒。',
+      exerciseOrigin: 'generated',
+      originNote: null,
+      mode,
+      sessionId: null,
+    });
+    await repo.acceptCard(draft.summary.id);
+    return { src, chunk, cardId: draft.summary.id };
+  }
+
+  async function setupDueCards() {
+    const fixture = makeRepo();
+    const { repo, setNow } = fixture;
+    const first = await setupActiveCard(repo);
+    const second = await setupActiveCard(repo);
+    for (const card of [first, second]) {
+      const task = (await repo.nextReviewTask()).task!;
+      expect(task.attempt.cardId).toBe(card.cardId);
+      await repo.submitAnswer(task.attempt.id, '【想不起来】');
+      await repo.confirmReview({
+        attemptId: task.attempt.id,
+        grade: 0,
+        idempotencyKey: task.attempt.id,
+      });
+    }
+    setNow('2026-11-16T08:00:00Z');
+    return { ...fixture, first, second };
+  }
+
+  it('counts imported confirmations without assignments toward quota and preserves backlog dates', async () => {
+    const { repo, second } = await setupDueCards();
+    await repo.saveStudySettings({ ...await repo.getStudySettings(), dailyReview: 1 });
+    const task = (await repo.nextReviewTask()).task!;
+    await repo.submitAnswer(task.attempt.id, '【想不起来】');
+    await repo.confirmReview({ attemptId: task.attempt.id, grade: 0, idempotencyKey: task.attempt.id });
+
+    const { snapshot } = await repo.exportJsonSnapshot();
+    const firstNewAssignment = snapshot.data.dailyAssignments[0];
+    snapshot.data.dailyAssignments = snapshot.data.dailyAssignments.filter(
+      (assignment) => assignment.id !== task.assignmentId && assignment.id !== firstNewAssignment.id,
+    );
+    snapshot.counts.dailyAssignments = snapshot.data.dailyAssignments.length;
+    const backlogCard = snapshot.data.cards.find((card) => card.id === second.cardId)!;
+    const backlog = snapshot.data.concepts.find((concept) => concept.id === backlogCard.conceptId)!;
+    backlog.dueOn = '2025-01-01';
+    await repo.importJsonSnapshot(JSON.stringify(snapshot));
+
+    expect(await repo.getQueueStats('2026-11-15')).toMatchObject({
+      newServedToday: 2,
+      reviewServedToday: 0,
+    });
+    expect(await repo.nextReviewTask()).toMatchObject({
+      task: null,
+      stats: { reviewServedToday: 1, reviewRemaining: 0, completedToday: 1, backlog: 1 },
+    });
+    expect((await repo.getCardDetail(second.cardId)).concept.dueOn).toBe('2025-01-01');
+  });
+
+  it('refunds the review quota and rotates to the next due card when no answer was submitted', async () => {
+    const { repo, driver, first, second } = await setupDueCards();
+    const task = (await repo.nextReviewTask()).task!;
+    expect(task.kind).toBe('review');
+    expect(task.attempt.cardId).toBe(first.cardId);
+    expect(task.stats.reviewServedToday).toBe(1);
+    await repo.saveReviewDraft(task.attempt.id, '尚未提交的答案');
+
+    await expect(repo.abandonAttempt(task.attempt.id)).resolves.toEqual({ ok: true, changed: true });
+    await expect(repo.abandonAttempt(task.attempt.id)).resolves.toEqual({ ok: true, changed: false });
+    const state = await driver.read();
+    expect(state?.attempts.find((attempt) => attempt.id === task.attempt.id)).toMatchObject({
+      status: 'abandoned',
+      assignmentId: null,
+    });
+    expect(state?.dailyAssignments.map((assignment) => assignment.id)).not.toContain(task.assignmentId);
+    expect(await repo.getQueueStats()).toMatchObject({
+      reviewServedToday: 0,
+      reviewRemaining: task.stats.reviewRemaining + 1,
+    });
+    expect((await repo.nextReviewTask()).task?.attempt.cardId).toBe(second.cardId);
+  });
+
+  it('keeps the consumed quota after insufficient evidence and advances to the next due card', async () => {
+    const { repo, driver, first, second } = await setupDueCards();
+    const task = (await repo.nextReviewTask()).task!;
+    expect(task.kind).toBe('review');
+    expect(task.attempt.cardId).toBe(first.cardId);
+    await repo.submitAnswer(task.attempt.id, '核对编号之后。');
+    const feedback = parseGradeResult(
+      JSON.stringify({ verdict: 'insufficient_evidence', evidence: [] }),
+      [{ chunkId: first.chunk.id, text: first.chunk.quoteExact, sourceTitle: null, label: null }],
+      'test',
+    );
+    expect((await repo.saveAiFeedback(task.attempt.id, feedback)).status).toBe('insufficient');
+
+    await expect(repo.abandonAttempt(task.attempt.id)).resolves.toEqual({ ok: true, changed: true });
+    await expect(repo.abandonAttempt(task.attempt.id)).resolves.toEqual({ ok: true, changed: false });
+    const state = await driver.read();
+    expect(state?.attempts.find((attempt) => attempt.id === task.attempt.id)).toMatchObject({
+      status: 'abandoned',
+      assignmentId: task.assignmentId,
+      firstAnswer: '核对编号之后。',
+    });
+    expect(state?.dailyAssignments.find((assignment) => assignment.id === task.assignmentId))
+      .toMatchObject({ attemptId: task.attempt.id });
+    expect(await repo.getQueueStats()).toMatchObject({
+      reviewServedToday: 1,
+      reviewRemaining: task.stats.reviewRemaining,
+    });
+    expect((await repo.getQueuePreview()).due.map((card) => card.id)).toEqual([second.cardId]);
+    const next = await repo.nextReviewTask();
+    expect(next.task?.attempt.cardId).toBe(second.cardId);
+    expect(next.stats.reviewServedToday).toBe(2);
+  });
+
+  it('strips reference answers before firstAnswer and freezes question/revision against mid-flight card edits', async () => {
+    const { repo } = makeRepo();
+    const { chunk, cardId } = await setupActiveCard(repo, 'ai');
+
+    const outcome = await repo.nextReviewTask();
+    const attempt = outcome.task!.attempt;
+    expect(attempt.revision.answer).toBe('');
+    expect(attempt.card.answerPreview).toBe('');
+    expect(attempt.card.question).toBe('条目何时移入绿色盒？');
+
+    // Edit the card mid-flight while attempt is still open
+    await repo.updateCard(cardId, {
+      question: '修改后的新题干？',
+      answer: '修改后的新答案。',
+      evidenceChunkId: chunk.id,
+      evidenceExcerpt: '登记完成后从蓝色盒移入绿色盒。',
+      exerciseOrigin: 'generated',
+      originNote: null,
+    });
+
+    // Reloading the open attempt must preserve the frozen original question & still hide answer
+    const reloaded = await repo.getReviewTask(attempt.id);
+    expect(reloaded.card.question).toBe('条目何时移入绿色盒？');
+    expect(reloaded.revision.question).toBe('条目何时移入绿色盒？');
+    expect(reloaded.revision.answer).toBe('');
+
+    // Resolve the semantic edit back to active; the in-flight attempt stays frozen to V1!
+    await repo.resolveCardRevision(cardId, 'keep');
+
+    // Submitting firstAnswer unlocks V1 referenceAnswer while keeping firstAnswer immutable across practiceAnswer
+    const submitted = await repo.submitAnswer(attempt.id, '登记完成后。');
+    expect(submitted.revision.question).toBe('条目何时移入绿色盒？');
+    expect(submitted.revision.answer).toBe('登记完成后。');
+    expect(submitted.firstAnswer).toBe('登记完成后。');
+
+    const practiced = await repo.practiceAnswer(attempt.id, '补充练习回答');
+    expect(practiced.firstAnswer).toBe('登记完成后。');
+    expect(practiced.practiceAnswers).toHaveLength(1);
+  });
+
+  it('submits and confirms an open frozen attempt while a semantic edit is still awaiting its schedule decision (A09)', async () => {
+    const { repo, driver } = makeRepo();
+    const { chunk, cardId } = await setupActiveCard(repo, 'self');
+    const attempt = (await repo.nextReviewTask()).task!.attempt;
+    await repo.updateCard(cardId, {
+      question: '修订后：绿色盒用于存放什么条目？',
+      answer: '已登记条目。',
+      evidenceChunkId: chunk.id,
+      evidenceExcerpt: '登记完成后从蓝色盒移入绿色盒。',
+      exerciseOrigin: 'generated',
+      originNote: null,
+    });
+    expect((await repo.getCardDetail(cardId)).summary.status).toBe('paused');
+
+    const submitted = await repo.submitAnswer(attempt.id, '登记完成后。');
+    expect(submitted.status).toBe('awaiting_self');
+    expect(submitted.revisionId).toBe(attempt.revisionId);
+    expect(submitted.revision.question).toBe('条目何时移入绿色盒？');
+    expect(submitted.revision.answer).toBe('登记完成后。');
+
+    const result = await repo.confirmReview({
+      attemptId: attempt.id,
+      grade: 2,
+      idempotencyKey: 'paused-frozen-attempt',
+    });
+    expect(result.state).toBe('review');
+    expect((await repo.getReviewTask(attempt.id)).status).toBe('confirmed');
+    const saved = (await driver.read())!;
+    expect(saved.reviews[0].revisionId).toBe(attempt.revisionId);
+    expect((await repo.getCardDetail(cardId)).summary.status).toBe('paused');
+    await repo.resolveCardRevision(cardId, 'keep');
+    expect((await repo.getCardDetail(cardId)).summary.status).toBe('active');
+  });
+
+  it.each(['submit', 'confirm'] as const)('rejects %s of a frozen attempt on archived or draft cards', async (action) => {
+    const { repo, driver } = makeRepo();
+    const { cardId } = await setupActiveCard(repo, 'self');
+    const attempt = (await repo.nextReviewTask()).task!.attempt;
+    if (action === 'confirm') await repo.submitAnswer(attempt.id, '登记完成后。');
+    const state = (await driver.read())!;
+    const card = state.cards.find((item) => item.id === cardId)!;
+    for (const status of ['archived', 'draft', 'active'] as const) {
+      card.status = status;
+      card.archivedAt = status === 'draft' ? null : '2026-11-15T08:00:00Z';
+      const restored = new FoldRepository({
+        driver: createMemoryDriver(state),
+        credentialStore: createMemoryCredentialStore(),
+      });
+      const result = action === 'submit'
+        ? restored.submitAnswer(attempt.id, '登记完成后。')
+        : restored.confirmReview({ attemptId: attempt.id, grade: 2, idempotencyKey: 'blocked' });
+      await expect(result).rejects.toMatchObject({ code: 'card_not_active' });
+    }
+  });
+
+  it('handles 【想不起来】 as self-assessment with suggestedGrade 0', async () => {
+    const { repo } = makeRepo();
+    await setupActiveCard(repo, 'ai');
+    const attempt = (await repo.nextReviewTask()).task!.attempt;
+
+    const forgot = await repo.submitAnswer(attempt.id, '【想不起来】');
+    expect(forgot.status).toBe('awaiting_self');
+    expect(forgot.feedbackMode).toBe('self');
+    expect(forgot.suggestedGrade).toBe(0);
+
+    const res = await repo.confirmReview({
+      attemptId: attempt.id,
+      grade: 0,
+      idempotencyKey: 'idem-forgot-1',
+    });
+    expect(res.state).toBe('relearning');
+    expect(res.dueOn).toBe('2026-11-16');
+
+    // Relearning concept with reps=0 must NOT leak back into new queue today
+    const afterStats = await repo.getQueueStats();
+    expect(afterStats.newAvailable).toBe(0);
+    expect(afterStats.dueCount).toBe(0);
+  });
+
+  it('enforces objection, insufficient_evidence, ai_failed, idempotency conflict, and same-day concept blocks', async () => {
+    const { repo } = makeRepo();
+    const { chunk } = await setupActiveCard(repo, 'ai');
+    const attempt = (await repo.nextReviewTask()).task!.attempt;
+    await repo.submitAnswer(attempt.id, '核对编号之后。');
+
+    // ai_failed blocks confirm until explicit switchToSelf or AI feedback
+    await repo.saveAiFailure(attempt.id, '网络中断');
+    await expect(
+      repo.confirmReview({ attemptId: attempt.id, grade: 0, idempotencyKey: 'k1' }),
+    ).rejects.toThrow(/AI 反馈失败/);
+
+    // insufficient_evidence blocks confirm
+    const insuff = parseGradeResult(
+      JSON.stringify({ verdict: 'insufficient_evidence', evidence: [] }),
+      [{ chunkId: chunk.id, text: chunk.quoteExact, sourceTitle: null, label: null }],
+      'test',
+    );
+    await repo.saveAiFeedback(attempt.id, insuff);
+    await expect(
+      repo.confirmReview({ attemptId: attempt.id, grade: 0, idempotencyKey: 'k1' }),
+    ).rejects.toThrow(/证据不足/);
+
+    // Valid AI feedback, then objection blocks confirm until switchToSelf
+    const wrongFb = parseGradeResult(
+      JSON.stringify({
+        verdict: 'wrong',
+        observed_errors: ['应为登记完成后'],
+        evidence: [{ chunk_id: chunk.id, excerpt: '登记完成后从蓝色盒移入绿色盒。' }],
+      }),
+      [{ chunkId: chunk.id, text: chunk.quoteExact, sourceTitle: null, label: null }],
+      'test',
+    );
+    await repo.saveAiFeedback(attempt.id, wrongFb);
+    await repo.raiseObjection(attempt.id, '题面表述有歧义');
+    await expect(
+      repo.confirmReview({ attemptId: attempt.id, grade: 2, idempotencyKey: 'k1' }),
+    ).rejects.toThrow(/异议状态/);
+
+    // Explicit switchToSelf resolves open objection and allows confirm
+    await repo.switchToSelf(attempt.id);
+    const confirmed = await repo.confirmReview({
+      attemptId: attempt.id,
+      grade: 2,
+      idempotencyKey: 'idem-same-key',
+    });
+    expect(confirmed.alreadyExisted).toBe(false);
+    expect(confirmed.state).toBe('review');
+
+    // Replay with identical key + grade returns existing result with alreadyExisted=true
+    const replayed = await repo.confirmReview({
+      attemptId: attempt.id,
+      grade: 2,
+      idempotencyKey: 'idem-same-key',
+    });
+    expect(replayed.alreadyExisted).toBe(true);
+    expect(replayed.reviewId).toBe(confirmed.reviewId);
+
+    // Replay with identical key + DIFFERENT grade triggers idempotency_conflict
+    await expect(
+      repo.confirmReview({
+        attemptId: attempt.id,
+        grade: 1,
+        idempotencyKey: 'idem-same-key',
+      }),
+    ).rejects.toThrow(/已拒绝复用旧结果/);
+  });
+
+  it('recovers interrupted streaming messages and grading attempts safely', async () => {
+    const { repo } = makeRepo();
+    const { src } = await setupActiveCard(repo, 'ai');
+    const ses = await repo.createSession({ chunkId: src.chunks[0].id, name: '中断测试' });
+    const turn = await repo.appendChatTurn(ses.session.id, '请解释');
+    expect(turn.assistantMessage.status).toBe('streaming');
+
+    const att = (await repo.nextReviewTask()).task!.attempt;
+    await repo.submitAnswer(att.id, '登记完成后。'); // status becomes 'grading'
+
+    await repo.recoverInterruptedState();
+
+    const sesAfter = await repo.getSession(ses.session.id);
+    expect(sesAfter.messages[1].status).toBe('failed');
+    const attAfter = await repo.getReviewTask(att.id);
+    expect(attAfter.status).toBe('ai_failed');
+    expect(attAfter.firstAnswer).toBe('登记完成后。');
+  });
+});
+
+describe('Unified Guided Study flow & BYOK snapshot boundary', () => {
+  it('creates real Source, Concept, Card, and Review records for Guided Study and enforces blind recall', async () => {
+    const { repo } = makeRepo();
+    const sources = findCatalogSources('物理');
+    const lesson = simulateGuidedLesson('物理', sources);
+
+    const run1 = await repo.createGuidedLesson({ topic: '物理', sources, lesson });
+    expect(run1.stage).toBe('read');
+    expect(run1.total).toBe(3);
+
+    // Unified DB now contains real source, 3 concepts, and 3 guided active cards
+    expect(await repo.listSources()).toHaveLength(1);
+    expect(await repo.listCards('active')).toHaveLength(3);
+
+    if (run1.stage !== 'read') throw new Error('expected read');
+    const run2 = await repo.startGuidedQuestion(run1.lesson.id, run1.cardId);
+    expect(run2.stage).toBe('question');
+    // Blind recall check: question stage must NOT expose referenceAnswer or source
+    expect('referenceAnswer' in run2).toBe(false);
+    expect('source' in run2).toBe(false);
+
+    if (run2.stage !== 'question') throw new Error('expected question');
+    const run3 = await repo.submitGuidedAnswer(run2.attemptId, '法线垂直于反射面');
+    expect(run3.stage).toBe('compare');
+    if (run3.stage !== 'compare') throw new Error('expected compare');
+    expect(run3.referenceAnswer.length).toBeGreaterThan(0);
+
+    const run4 = await repo.confirmGuidedAnswer(run3.attemptId, 2);
+    expect(run4.current).toBe(2);
+    expect(run4.stage).toBe('read');
+  });
+
+  it('clears API key on baseUrl change, excludes secrets from export, and refuses bad snapshot import without mutating DB', async () => {
+    const { repo } = makeRepo();
+    await repo.saveModelConfig({
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-flash',
+      apiKey: 'sk-live-secret',
+    });
+    expect((await repo.getModelStatus()).hasApiKey).toBe(true);
+
+    // Export must never contain the API key
+    const exported = await repo.exportJsonSnapshot();
+    expect(exported.content).not.toContain('sk-live-secret');
+
+    // Changing baseUrl without passing new apiKey must clear old key
+    await repo.saveModelConfig({
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+    });
+    expect((await repo.getModelStatus()).hasApiKey).toBe(false);
+
+    // Re-save key on OpenAI, export, add a source, then attempt invalid JSON import
+    await repo.saveModelConfig({
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-keep-me',
+    });
+    const exportedOpenAi = await repo.exportJsonSnapshot();
+    expect(exportedOpenAi.content).not.toContain('sk-keep-me');
+
+    await repo.importSource({ title: '现有重要资料', kind: 'md', text: '不能被损坏导入覆盖。' });
+
+    await expect(repo.importJsonSnapshot('{broken json')).rejects.toThrow();
+    expect((await repo.listSources())[0].title).toBe('现有重要资料');
+
+    // Valid import restores snapshot while preserving BYOK key bound to the same endpoint
+    const res = await repo.importJsonSnapshot(exportedOpenAi.content);
+    expect(res.importedSources).toBe(0);
+    expect(await repo.listSources()).toEqual([]);
+    expect((await repo.getModelConfig()).apiKey).toBe('sk-keep-me');
+
+    // Importing a snapshot that switches baseUrl back to DeepSeek must NOT leak OpenAI's key to DeepSeek
+    await repo.importJsonSnapshot(exported.content);
+    expect((await repo.getModelConfig()).apiKey).toBe('');
+  });
+});

@@ -3,11 +3,11 @@ import { FileText, FileUp, Upload } from 'lucide-react';
 
 import { Modal } from '@/components/Modal';
 import { Spinner } from '@/components/ui';
-import { api } from '@/lib/api';
-import { normalizeError } from '@/lib/bridge';
-import { readTextFile } from '@/lib/files';
+import type { SourceDetail, SourceSummary } from '@/domain/types';
+import { normalizeError } from '@/lib/errors';
+import { appService } from '@/services/app-service';
+import { readTextFile } from '@/services/files';
 import { useApp } from '@/store';
-import type { SourceDetail, SourceSummary } from '@/types';
 
 interface ImportModalProps {
   open: boolean;
@@ -16,7 +16,12 @@ interface ImportModalProps {
   onImported?: (detail: SourceDetail) => void;
 }
 
-export function ImportModal({ open, onClose, replaceSource = null, onImported }: ImportModalProps) {
+export function ImportModal({
+  open,
+  onClose,
+  replaceSource = null,
+  onImported,
+}: ImportModalProps) {
   const toast = useApp((state) => state.toast);
   const refreshLibrary = useApp((state) => state.refreshLibrary);
   const [title, setTitle] = useState('');
@@ -29,6 +34,7 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -40,7 +46,7 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
     setKind(replaceSource?.kind ?? 'txt');
     setError(null);
     setBusy(false);
-    window.setTimeout(() => bodyRef.current?.focus(), 80);
+    window.setTimeout(() => bodyRef.current?.focus(), 60);
   }, [open, replaceSource]);
 
   async function takeFile(file: File | null | undefined) {
@@ -64,17 +70,6 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
     }
   }
 
-  async function browse() {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.md,.markdown,.txt,text/plain,text/markdown';
-    const file = await new Promise<File | null>((resolve) => {
-      input.onchange = () => resolve(input.files?.[0] ?? null);
-      input.click();
-    });
-    await takeFile(file);
-  }
-
   async function save() {
     if (busy) return;
     if (!title.trim()) {
@@ -88,7 +83,7 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
     setBusy(true);
     setError(null);
     try {
-      const detail = await api.importSource({
+      const detail = await appService.importSource({
         title: title.trim(),
         kind,
         text,
@@ -123,7 +118,7 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
       subtitle={
         replaceSource
           ? '新版本会独立保存。旧卡片不会被悄悄改绑；它们仍指向保存时的原文。'
-          : '支持 Markdown 与纯文本。原文只在本机解析，不会因为导入而发送给模型。'
+          : '支持 Markdown 与纯文本。原文只在浏览器本地解析，不会因为导入而发送给模型。'
       }
       onClose={() => {
         if (!busy) onClose();
@@ -136,8 +131,13 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
             取消
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy}>
-            {busy ? <Spinner /> : <Upload size={14} />}
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void save()}
+            disabled={busy}
+          >
+            {busy ? <Spinner /> : <Upload size={14} aria-hidden="true" />}
             {replaceSource ? '保存新修订' : '放上书架'}
           </button>
         </>
@@ -148,9 +148,12 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
           className={`dropzone${dragging ? ' dragging' : ''}`}
           role="button"
           tabIndex={0}
-          onClick={() => void browse()}
+          onClick={() => fileInputRef.current?.click()}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') void browse();
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              fileInputRef.current?.click();
+            }
           }}
           onDragOver={(event) => {
             event.preventDefault();
@@ -163,12 +166,23 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
             void takeFile(event.dataTransfer.files?.[0]);
           }}
         >
-          <FileUp size={24} />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".md,.markdown,.txt,text/plain,text/markdown"
+            className="sr-only"
+            aria-label="选择要导入的文本或 Markdown 文件"
+            onChange={(event) => {
+              void takeFile(event.target.files?.[0]);
+              event.target.value = '';
+            }}
+          />
+          <FileUp size={24} aria-hidden="true" />
           <div className="dropzone-title">{fileName ? fileName : '拖入文件，或点这里选择'}</div>
           <div className="dropzone-copy">
             {fileName
-              ? `${text.length.toLocaleString('zh-CN')} 字符 · 已读入本机内存`
-              : '.md / .markdown / .txt · 只在本机读取'}
+              ? `${text.length.toLocaleString('zh-CN')} 字符 · 已读入浏览器`
+              : '.md / .markdown / .txt · 仅在浏览器本地读取'}
           </div>
         </div>
       )}
@@ -189,7 +203,9 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
             className="input"
             value={label}
             onChange={(event) => setLabel(event.target.value)}
-            placeholder={replaceSource ? `例如：修订 ${new Date().getFullYear()}` : '例如：初稿 / 讲义 v2'}
+            placeholder={
+              replaceSource ? `例如：修订 ${new Date().getFullYear()}` : '例如：初稿 / 讲义 v2'
+            }
           />
         </label>
       </div>
@@ -204,7 +220,7 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
         <textarea
           ref={bodyRef}
           className="textarea"
-          style={{ minHeight: 190 }}
+          style={{ minHeight: 180 }}
           value={text}
           onChange={(event) => {
             setText(event.target.value);
@@ -239,13 +255,17 @@ export function ImportModal({ open, onClose, replaceSource = null, onImported }:
 
       {fileName ? (
         <div className="file-line">
-          <FileText size={13} />
+          <FileText size={13} aria-hidden="true" />
           <span>{fileName}</span>
-          <span className="faint">已读入本机内存</span>
+          <span className="faint">已读入浏览器本地</span>
         </div>
       ) : null}
 
-      {error ? <div className="form-error">{error}</div> : null}
+      {error ? (
+        <div className="form-error" role="alert">
+          {error}
+        </div>
+      ) : null}
     </Modal>
   );
 }

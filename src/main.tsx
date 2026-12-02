@@ -12,9 +12,6 @@ import '@/styles/screens.css';
 import '@/styles/extra.css';
 
 import App from '@/App';
-import { isTauri } from '@/lib/bridge';
-
-document.documentElement.dataset.runtime = isTauri ? 'tauri' : 'browser';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element is missing.');
