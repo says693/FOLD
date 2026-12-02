@@ -76,18 +76,23 @@ export function stripClozeToPlainAnswer(text: string): string {
     .join('');
 }
 
-export function isSafeClozeHint(hint: string | undefined, answer: string): boolean {
+export function isSafeClozeHint(hint: string | undefined, answerOrAnswers: string | readonly string[]): boolean {
   const normalize = (value: string) => value.replace(/\s+/g, '').toLocaleLowerCase();
   const normalizedHint = normalize(hint ?? '');
-  const normalizedAnswer = normalize(answer);
-  return Boolean(normalizedHint && normalizedAnswer && !normalizedHint.includes(normalizedAnswer));
+  const answers = typeof answerOrAnswers === 'string' ? [answerOrAnswers] : answerOrAnswers;
+  return Boolean(normalizedHint && answers.length > 0 && answers.every((answer) => {
+    const normalizedAnswer = normalize(answer);
+    return normalizedAnswer && !normalizedHint.includes(normalizedAnswer);
+  }));
 }
 
 export function renderClozeMaskText(text: string): string {
-  return parseClozeSegments(text)
+  const segments = parseClozeSegments(text);
+  const allAnswers = segments.filter((segment) => segment.type === 'cloze').map((segment) => segment.answer);
+  return segments
     .map((segment) => {
       if (segment.type === 'text') return segment.value;
-      return isSafeClozeHint(segment.hint ?? undefined, segment.answer)
+      return isSafeClozeHint(segment.hint ?? undefined, allAnswers)
         ? `[ ____（${segment.hint}）]`
         : '[ ____ ]';
     })

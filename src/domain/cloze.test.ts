@@ -52,8 +52,23 @@ describe('cloze helpers', () => {
     expect(markup).not.toMatch(/paris|new|york/i);
   });
 
+  it('suppresses hints that reveal another cloze answer across the question', () => {
+    const text = '{{c1::Paris::France}} {{c2::France::Paris}}';
+    expect(renderClozeMaskText(text)).toBe('[ ____ ] [ ____ ]');
+    const markup = renderToStaticMarkup(createElement(ClozeText, { text, revealed: false }));
+    expect(markup.match(/>\[ ____ \]<\/span>/g)).toHaveLength(2);
+    expect(markup).not.toMatch(/paris|france/i);
+    expect(prepareSpeechText(text, { clozeMasked: true })).toBe('空格 空格');
+    const revealed = renderToStaticMarkup(createElement(ClozeText, { text, revealed: true }));
+    expect(revealed).toContain('Paris');
+    expect(revealed).toContain('France');
+  });
+
   it('allows useful hints but rejects missing or empty hints and answers', () => {
     expect(isSafeClozeHint('capital', 'Paris')).toBe(true);
+    expect(isSafeClozeHint('capital', ['Paris', 'France'] as const)).toBe(true);
+    expect(isSafeClozeHint('country: f R a n c e', ['Paris', 'France'])).toBe(false);
+    expect(isSafeClozeHint('capital', [])).toBe(false);
     expect(isSafeClozeHint(undefined, 'Paris')).toBe(false);
     expect(isSafeClozeHint('  ', 'Paris')).toBe(false);
     expect(isSafeClozeHint('capital', '  ')).toBe(false);

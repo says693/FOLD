@@ -16,12 +16,14 @@ export function InsightsCard({
   onExportDigest?: () => void | Promise<void>;
   milestoneSummary?: MilestoneSummary;
 }) {
+  const retention = insights.retention;
   if (
     insights.activeCardCount === 0 &&
     insights.draftCount === 0 &&
     insights.pausedCount === 0 &&
     insights.heatmap.length === 0 &&
     insights.mistakeCount === 0 &&
+    (retention?.totalReviews ?? 0) === 0 &&
     !onExportDigest
   ) {
     return null;
@@ -31,6 +33,13 @@ export function InsightsCard({
   const masteryWidth = (count: number) =>
     masteryTotal > 0 ? `${Math.max(0, (count / masteryTotal) * 100)}%` : '0%';
   const maxForecast = Math.max(0, ...insights.next7.map((day) => day.count));
+  const retentionPct = (value: number | null) => value !== null ? `${value}%` : '—';
+  const ratingCategories = [
+    { key: 'again', label: '忘记' },
+    { key: 'hard', label: '困难' },
+    { key: 'good', label: '正确' },
+    { key: 'easy', label: '轻松' },
+  ] as const;
 
   return (
     <section className="insights-card" aria-label="学习洞察与自由刷题">
@@ -80,6 +89,49 @@ export function InsightsCard({
           薄弱 <strong>{insights.mastery.weak}</strong>
         </span>
       </div>
+
+      {retention && retention.totalReviews > 0 ? (
+        <div className="retention-panel">
+          <div className="retention-head">
+            <strong>记忆留存率</strong>
+            {retention.bestTimeSlot ? (
+              <span className="retention-slot-pill">
+                最佳时段：{retention.bestTimeSlot.label}（{retention.bestTimeSlot.retentionPct}%）
+              </span>
+            ) : null}
+          </div>
+          <div className="retention-kpis">
+            <div className="retention-kpi">
+              <span>总留存率</span>
+              <strong>{retentionPct(retention.overallRetentionPct)}</strong>
+            </div>
+            <div className="retention-kpi">
+              <span>近 7 天</span>
+              <strong>{retentionPct(retention.recent7dRetentionPct)}</strong>
+            </div>
+            <div className="retention-kpi">
+              <span>近 30 天</span>
+              <strong>{retentionPct(retention.recent30dRetentionPct)}</strong>
+            </div>
+          </div>
+          <div className="rating-dist-bar" role="img" aria-label={`复习评分分布，共 ${retention.ratings.total} 次`}>
+            {ratingCategories.map(({ key }) => (
+              <span
+                key={key}
+                className={`rating-seg ${key}`}
+                style={{ width: `${retention.ratings.total > 0 ? retention.ratings[key] / retention.ratings.total * 100 : 0}%` }}
+              />
+            ))}
+          </div>
+          <div className="rating-legend">
+            {ratingCategories.map(({ key, label }) => (
+              <span key={key} className={`rating-key ${key}`}>
+                {label} <strong>{retention.ratings[key]}</strong>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {milestoneSummary ? (
         <div className="milestones-strip">

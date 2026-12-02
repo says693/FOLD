@@ -121,7 +121,10 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const practicedCount = mastered + requeued + quizSkippedCount;
 
   useEffect(() => {
-    if (!autoAudio) return undefined;
+    if (!autoAudio) {
+      autoAudioScopeRef.current = currentScope;
+      return undefined;
+    }
     if (autoAudioScopeRef.current !== currentScope) {
       autoAudioScopeRef.current = currentScope;
       setAutoAudio(false);
@@ -141,6 +144,12 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
       if (autoAudioTimerRef.current !== null) clearTimeout(autoAudioTimerRef.current);
       autoAudioTimerRef.current = null;
     };
+    const pauseOnSpeechError = () => {
+      if (!current()) return;
+      stage = 'done';
+      setAutoAudio(false);
+      cancelAutoAudio();
+    };
     const scheduleNext = () => {
       if (!current() || stage !== 'answer') return;
       stage = 'done';
@@ -158,20 +167,15 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     const speakAnswer = () => {
       if (!current() || stage !== 'thinking') return;
       stage = 'answer';
-      setRevealed(true);
       setAutoAudioStatus('正在朗读答案…');
       const started = speakText(currentCard.answer, {
-        onEnd: scheduleNext,
-        onError: () => {
-          if (!current() || stage !== 'answer') return;
-          clearTimer();
-          autoAudioTimerRef.current = setTimeout(scheduleNext, 500);
+        onStart: () => {
+          if (current() && stage === 'answer') setRevealed(true);
         },
+        onEnd: scheduleNext,
+        onError: pauseOnSpeechError,
       });
-      if (!started) {
-        clearTimer();
-        autoAudioTimerRef.current = setTimeout(scheduleNext, 500);
-      }
+      if (!started) pauseOnSpeechError();
     };
     const scheduleThinking = () => {
       if (!current() || stage !== 'question') return;
@@ -185,16 +189,9 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     const started = speakText(currentCard.question, {
       clozeMasked: true,
       onEnd: scheduleThinking,
-      onError: () => {
-        if (!current() || stage !== 'question') return;
-        clearTimer();
-        autoAudioTimerRef.current = setTimeout(scheduleThinking, 500);
-      },
+      onError: pauseOnSpeechError,
     });
-    if (!started) {
-      clearTimer();
-      autoAudioTimerRef.current = setTimeout(scheduleThinking, 500);
-    }
+    if (!started) pauseOnSpeechError();
 
     return () => {
       clearTimer();

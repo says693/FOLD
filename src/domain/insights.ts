@@ -1,5 +1,6 @@
 import { addDaysIso } from './scheduler';
 import { buildMistakeEntries } from './mistakes';
+import { computeRetentionAnalytics } from './retention';
 import type {
   AttemptRecord,
   CardRecord,
@@ -73,9 +74,10 @@ export function computeLearningInsights(
   const sourceById = new Map(
     sources.filter((source) => source.archivedAt === null).map((source) => [source.id, source]),
   );
+  const conceptById = new Map(concepts.map((concept) => [concept.id, concept]));
   const countBySource = new Map<string, number>();
   for (const card of activeCards) {
-    const concept = concepts.find((item) => item.id === card.conceptId);
+    const concept = conceptById.get(card.conceptId);
     const sourceId = concept?.sourceId;
     if (sourceId && sourceById.has(sourceId)) {
       countBySource.set(sourceId, (countBySource.get(sourceId) ?? 0) + 1);
@@ -95,6 +97,7 @@ export function computeLearningInsights(
     const level = count === 0 ? 0 : count <= 2 ? 1 : count <= 5 ? 2 : count <= 9 ? 3 : 4;
     return { date, count, level };
   });
+  const retention = computeRetentionAnalytics(reviews);
 
   return {
     localDate,
@@ -110,5 +113,6 @@ export function computeLearningInsights(
     practiceSources,
     heatmap,
     mistakeCount: buildMistakeEntries({ cards, revisions: [], concepts, sources, attempts }).length,
+    retention,
   };
 }

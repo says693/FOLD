@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AppHeader } from '@/components/AppHeader';
 import { BrandMark } from '@/components/BrandMark';
@@ -8,21 +8,25 @@ import { ToastStack } from '@/components/ToastStack';
 import { Loading } from '@/components/ui';
 import { useApp } from '@/store';
 
-const CardDetailScreen = lazy(() => import('@/screens/CardDetail').then((m) => ({ default: m.CardDetailScreen })));
-const CardsScreen = lazy(() => import('@/screens/Cards').then((m) => ({ default: m.CardsScreen })));
-const LibraryScreen = lazy(() => import('@/screens/Library').then((m) => ({ default: m.LibraryScreen })));
-const MistakesScreen = lazy(() => import('@/screens/Mistakes').then((m) => ({ default: m.MistakesScreen })));
-const OnboardingScreen = lazy(() => import('@/screens/Onboarding').then((m) => ({ default: m.OnboardingScreen })));
-const PanoramaScreen = lazy(() => import('@/screens/Panorama').then((m) => ({ default: m.PanoramaScreen })));
-const PracticeScreen = lazy(() => import('@/screens/Practice').then((m) => ({ default: m.PracticeScreen })));
-const ReaderScreen = lazy(() => import('@/screens/Reader').then((m) => ({ default: m.ReaderScreen })));
-const ReviewScreen = lazy(() => import('@/screens/Review').then((m) => ({ default: m.ReviewScreen })));
-const SessionScreen = lazy(() => import('@/screens/Session').then((m) => ({ default: m.SessionScreen })));
-const SettingsScreen = lazy(() => import('@/screens/Settings').then((m) => ({ default: m.SettingsScreen })));
-const StudyScreen = lazy(() => import('@/screens/Study').then((m) => ({ default: m.StudyScreen })));
-const TodayScreen = lazy(() => import('@/screens/Today').then((m) => ({ default: m.TodayScreen })));
-const CommandPalette = lazy(() => import('@/components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
-const ShortcutModal = lazy(() => import('@/components/ShortcutModal').then((m) => ({ default: m.ShortcutModal })));
+function createLazyScreens() {
+  return {
+    CardDetailScreen: lazy(() => import('@/screens/CardDetail').then((m) => ({ default: m.CardDetailScreen }))),
+    CardsScreen: lazy(() => import('@/screens/Cards').then((m) => ({ default: m.CardsScreen }))),
+    LibraryScreen: lazy(() => import('@/screens/Library').then((m) => ({ default: m.LibraryScreen }))),
+    MistakesScreen: lazy(() => import('@/screens/Mistakes').then((m) => ({ default: m.MistakesScreen }))),
+    OnboardingScreen: lazy(() => import('@/screens/Onboarding').then((m) => ({ default: m.OnboardingScreen }))),
+    PanoramaScreen: lazy(() => import('@/screens/Panorama').then((m) => ({ default: m.PanoramaScreen }))),
+    PracticeScreen: lazy(() => import('@/screens/Practice').then((m) => ({ default: m.PracticeScreen }))),
+    ReaderScreen: lazy(() => import('@/screens/Reader').then((m) => ({ default: m.ReaderScreen }))),
+    ReviewScreen: lazy(() => import('@/screens/Review').then((m) => ({ default: m.ReviewScreen }))),
+    SessionScreen: lazy(() => import('@/screens/Session').then((m) => ({ default: m.SessionScreen }))),
+    SettingsScreen: lazy(() => import('@/screens/Settings').then((m) => ({ default: m.SettingsScreen }))),
+    StudyScreen: lazy(() => import('@/screens/Study').then((m) => ({ default: m.StudyScreen }))),
+    TodayScreen: lazy(() => import('@/screens/Today').then((m) => ({ default: m.TodayScreen }))),
+    CommandPalette: lazy(() => import('@/components/CommandPalette').then((m) => ({ default: m.CommandPalette }))),
+    ShortcutModal: lazy(() => import('@/components/ShortcutModal').then((m) => ({ default: m.ShortcutModal }))),
+  };
+}
 
 export default function App() {
   const ready = useApp((state) => state.ready);
@@ -31,6 +35,13 @@ export default function App() {
   const init = useApp((state) => state.init);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [chunkRetryCount, setChunkRetryCount] = useState(0);
+  const screens = useMemo(() => createLazyScreens(), [chunkRetryCount]);
+  const {
+    CardDetailScreen, CardsScreen, LibraryScreen, MistakesScreen, OnboardingScreen,
+    PanoramaScreen, PracticeScreen, ReaderScreen, ReviewScreen, SessionScreen,
+    SettingsScreen, StudyScreen, TodayScreen, CommandPalette, ShortcutModal,
+  } = screens;
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
 
   useEffect(() => {
@@ -40,6 +51,12 @@ export default function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Escape' && (paletteOpen || shortcutsOpen)) {
+        event.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen(false);
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
         if (!paletteOpen && document.querySelector('.modal-backdrop, [role="dialog"]')) return;
         event.preventDefault();
@@ -187,22 +204,22 @@ export default function App() {
       <div className="app-shell">
         {!isGuided ? <AppHeader /> : null}
         <main className="content">
-          <ChunkErrorBoundary resetKey={viewKey}>
+          <ChunkErrorBoundary resetKey={viewKey} onRetry={() => setChunkRetryCount((c) => c + 1)}>
             <Suspense fallback={<Loading label="正在加载界面…" />}>{renderView()}</Suspense>
           </ChunkErrorBoundary>
         </main>
       </div>
       <CloudConsent />
       {shortcutsOpen ? (
-        <ChunkErrorBoundary resetKey="shortcuts">
-          <Suspense fallback={null}>
+        <ChunkErrorBoundary resetKey="shortcuts" onRetry={() => setChunkRetryCount((c) => c + 1)}>
+          <Suspense fallback={<div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="正在加载对话框" />}>
             <ShortcutModal open={shortcutsOpen} onClose={closeShortcuts} />
           </Suspense>
         </ChunkErrorBoundary>
       ) : null}
       {paletteOpen ? (
-        <ChunkErrorBoundary resetKey="command-palette">
-          <Suspense fallback={null}>
+        <ChunkErrorBoundary resetKey="command-palette" onRetry={() => setChunkRetryCount((c) => c + 1)}>
+          <Suspense fallback={<div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="正在加载对话框" />}>
             <CommandPalette
               open={paletteOpen}
               onClose={() => setPaletteOpen(false)}

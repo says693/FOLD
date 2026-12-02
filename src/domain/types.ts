@@ -1,3 +1,5 @@
+import type { RetentionAnalytics } from './retention';
+
 export type Theme = 'ink' | 'paper';
 export type LearningIntent = 'learn' | 'review' | 'unspecified';
 export type ExerciseOrigin = 'source_exact' | 'adapted' | 'generated' | 'unspecified';
@@ -1023,6 +1025,7 @@ export interface LearningInsights {
   practiceSources: Array<{ id: string; title: string; count: number }>;
   heatmap: HeatmapCell[];
   mistakeCount: number;
+  retention?: RetentionAnalytics;
 }
 
 export interface HeatmapCell {

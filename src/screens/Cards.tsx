@@ -12,7 +12,9 @@ import {
 } from 'lucide-react';
 
 import { Modal } from '@/components/Modal';
+import { CardLintHints } from '@/components/CardLintHints';
 import { EmptyState, ErrorState, Field, Loading, Spinner } from '@/components/ui';
+import type { PrintSheetCard } from '@/domain/print-sheet';
 import type { BulkCardAction, CardSummary, TagCount } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { originLabel, relativeDue, statusLabel } from '@/lib/format';
@@ -23,6 +25,7 @@ import { useApp } from '@/store';
 const BatchCardImportModal = lazy(() => import('@/components/BatchCardImportModal').then((m) => ({ default: m.BatchCardImportModal })));
 const DedupCardsModal = lazy(() => import('@/components/DedupCardsModal').then((m) => ({ default: m.DedupCardsModal })));
 const StudyPackModal = lazy(() => import('@/components/StudyPackModal').then((m) => ({ default: m.StudyPackModal })));
+const PrintSheetModal = lazy(() => import('@/components/PrintSheetModal').then((module) => ({ default: module.PrintSheetModal })));
 
 const FILTERS: { key: string; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -71,6 +74,11 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const [manualAnswer, setManualAnswer] = useState('');
   const [manualTags, setManualTags] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printLoading, setPrintLoading] = useState(false);
+  const [printTitle, setPrintTitle] = useState('复习打印单');
+  const [printCards, setPrintCards] = useState<PrintSheetCard[]>([]);
+  const printSeqRef = useRef(0);
   const draftIds = cards.filter((card) => card.status === 'draft').map((card) => card.id);
   const visibleCards = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -81,6 +89,46 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
         .some((value) => value.toLocaleLowerCase().includes(query)),
     );
   }, [answerSearch, cards, search, selectedTag]);
+
+  async function openPrintSheet(target: CardSummary[], title: string) {
+    const seq = ++printSeqRef.current;
+    const selected = target.slice(0, 200);
+    setPrintTitle(title);
+    setPrintCards([]);
+    setPrintLoading(true);
+    setPrintOpen(true);
+
+    const resolved: PrintSheetCard[] = [];
+    for (let start = 0; start < selected.length; start += 10) {
+      const batch = selected.slice(start, start + 10);
+      const results = await Promise.allSettled(batch.map((card) => appService.getCard(card.id)));
+      if (seq !== printSeqRef.current) return;
+
+      results.forEach((result, index) => {
+        const card = batch[index];
+        const detail = result.status === 'fulfilled' ? result.value : null;
+        const revision = detail?.revisions.find((item) => item.id === card.revisionId)
+          ?? detail?.revisions[0];
+        resolved.push({
+          conceptName: card.conceptName,
+          question: revision?.question ?? card.question,
+          answer: revision?.answer ?? card.answerPreview,
+          tags: card.tags ?? detail?.tags,
+          sourceTitle: card.sourceTitle,
+          mistakeNote: card.mistakeNote ?? detail?.mistakeNote,
+        });
+      });
+      setPrintCards([...resolved]);
+    }
+
+    if (seq === printSeqRef.current) setPrintLoading(false);
+  }
+
+  function closePrintSheet() {
+    printSeqRef.current += 1;
+    setPrintOpen(false);
+    setPrintLoading(false);
+  }
 
   useEffect(() => {
     if (!search.trim() || cards.length === 0) {
@@ -277,6 +325,14 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               <PenLine size={12} />
               手写卡片
             </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={visibleCards.length === 0}
+              onClick={() => void openPrintSheet(visibleCards, '复习打印单')}
+            >
+              打印复习单
+            </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setBatchOpen(true)}>
               <Upload size={12} />
               批量导入卡片
@@ -386,6 +442,14 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
                 <input className="input" value={bulkTag} onChange={(event) => setBulkTag(event.target.value)} placeholder="标签" aria-label="批量标签" />
                 <button type="button" className="btn btn-sm btn-ghost" disabled={!bulkTag.trim()} onClick={() => void runBulk('addTag', { tag: bulkTag.trim() })}>批量加标签</button>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => void exportSelected()}>导出学习包</button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => void openPrintSheet(cards.filter((card) => selectedIds.includes(card.id)), '已选卡片打印单')}
+                >
+                  打印已选
+                </button>
               </div>
             ) : null}
             {visibleCards.map((card) => (
@@ -532,6 +596,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               placeholder="例如：登记完成后。"
             />
           </Field>
+          <CardLintHints question={manualQuestion} answer={manualAnswer} />
           <Field label="标签（逗号或空格分隔）">
             <input className="input" value={manualTags} onChange={(event) => setManualTags(event.target.value)} placeholder="例如：重点 复习" />
           </Field>
@@ -545,6 +610,18 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
           </div>
         </div>
       </Modal>
+
+      <Suspense fallback={null}>
+        {printOpen ? (
+          <PrintSheetModal
+            open={printOpen}
+            title={printTitle}
+            cards={printCards}
+            loading={printLoading}
+            onClose={closePrintSheet}
+          />
+        ) : null}
+      </Suspense>
 
       {batchOpen ? (
         <Suspense fallback={null}>

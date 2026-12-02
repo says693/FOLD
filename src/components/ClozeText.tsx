@@ -2,9 +2,11 @@ import { Fragment } from 'react';
 import { isSafeClozeHint, parseClozeSegments } from '@/domain/cloze';
 
 export function ClozeText({ text, revealed }: { text: string; revealed: boolean }) {
+  const segments = parseClozeSegments(text);
+  const allAnswers = segments.filter((segment) => segment.type === 'cloze').map((segment) => segment.answer);
   return (
     <>
-      {parseClozeSegments(text).map((seg, index) => {
+      {segments.map((seg, index) => {
         if (seg.type === 'text') {
           return <Fragment key={index}>{seg.value}</Fragment>;
         }
@@ -12,7 +14,7 @@ export function ClozeText({ text, revealed }: { text: string; revealed: boolean 
         if (!revealed) {
           return (
             <span key={index} className="cloze-blank" aria-label="待填空">
-              {isSafeClozeHint(seg.hint ?? undefined, seg.answer) ? `[ ____（${seg.hint}）]` : '[ ____ ]'}
+              {isSafeClozeHint(seg.hint ?? undefined, allAnswers) ? `[ ____（${seg.hint}）]` : '[ ____ ]'}
             </span>
           );
         }

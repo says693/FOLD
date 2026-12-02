@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 
 import { Modal } from '@/components/Modal';
+import { CardLintHints } from '@/components/CardLintHints';
 import { ErrorState, Loading, Spinner } from '@/components/ui';
 import type { CardDetail, ExerciseOrigin } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
@@ -424,6 +425,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
                 }}
               />
             </label>
+            <CardLintHints question={question} answer={answer} />
             <label className="field">
               <span className="field-label">
                 <span>证据摘录</span>

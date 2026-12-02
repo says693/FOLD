@@ -1,7 +1,7 @@
 import { Component, Fragment, type ReactNode } from 'react';
 
 export class ChunkErrorBoundary extends Component<
-  { resetKey: string; children: ReactNode },
+  { resetKey: string; children: ReactNode; onRetry?: () => void },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null };
@@ -11,7 +11,7 @@ export class ChunkErrorBoundary extends Component<
     return { error };
   }
 
-  componentDidUpdate(previousProps: { resetKey: string; children: ReactNode }) {
+  componentDidUpdate(previousProps: { resetKey: string; children: ReactNode; onRetry?: () => void }) {
     if (previousProps.resetKey !== this.props.resetKey && this.state.error) {
       this.retry();
     }
@@ -20,6 +20,7 @@ export class ChunkErrorBoundary extends Component<
   private retry = () => {
     this.retryNonce += 1;
     this.setState({ error: null });
+    this.props.onRetry?.();
   };
 
   render() {

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Download, Dumbbell, ExternalLink, Save } from 'lucide-react';
 
 import { ClozeText } from '@/components/ClozeText';
+import type { PrintSheetCard } from '@/domain/print-sheet';
 import { exportMistakeNotebookMarkdown } from '@/domain/mistakes';
 import type { MistakeEntry, TagCount } from '@/domain/types';
 import { hasCloze, stripClozeToPlainAnswer } from '@/domain/cloze';
@@ -9,6 +10,8 @@ import { normalizeError } from '@/lib/errors';
 import { downloadText } from '@/services/files';
 import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
+
+const PrintSheetModal = lazy(() => import('@/components/PrintSheetModal').then((module) => ({ default: module.PrintSheetModal })));
 
 type MistakeReason = 'all' | 'lapses' | 'wrong';
 
@@ -30,6 +33,7 @@ export function MistakesScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [savingCardId, setSavingCardId] = useState<string | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -127,6 +131,14 @@ export function MistakesScreen() {
           <button type="button" className="btn btn-primary" onClick={exportNotebook}>
             <Download size={14} aria-hidden="true" />
             导出错题讲义 (.md)
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={mistakes.length === 0}
+            onClick={() => setPrintOpen(true)}
+          >
+            打印错题卷
           </button>
         </div>
       </div>
@@ -229,6 +241,24 @@ export function MistakesScreen() {
           </article>
         ))}
       </div>
+
+      <Suspense fallback={null}>
+        {printOpen ? (
+          <PrintSheetModal
+            open={printOpen}
+            title="折页错题默写卷"
+            cards={mistakes.map((mistake): PrintSheetCard => ({
+              conceptName: mistake.conceptName,
+              question: mistake.question,
+              answer: mistake.answer,
+              tags: mistake.tags,
+              sourceTitle: mistake.sourceTitle,
+              mistakeNote: mistake.mistakeNote,
+            }))}
+            onClose={() => setPrintOpen(false)}
+          />
+        ) : null}
+      </Suspense>
     </div>
   );
 }
