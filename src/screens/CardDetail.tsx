@@ -59,6 +59,8 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
   const [resetOpen, setResetOpen] = useState(false);
   const [newTag, setNewTag] = useState('');
   const [flipOpen, setFlipOpen] = useState(false);
+  const [flipSourceCardId, setFlipSourceCardId] = useState<string | null>(null);
+  const [flipCreatedCardId, setFlipCreatedCardId] = useState<string | null>(null);
   const [flipConcept, setFlipConcept] = useState('');
   const [flipQuestion, setFlipQuestion] = useState('');
   const [flipAnswer, setFlipAnswer] = useState('');
@@ -98,17 +100,35 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
     void load();
   }, [load]);
 
-  useEffect(() => () => {
+  useEffect(() => {
     flipSeqRef.current += 1;
-  }, []);
+    setFlipOpen(false);
+    setFlipSourceCardId(null);
+    setFlipCreatedCardId(null);
+    setFlipConcept('');
+    setFlipQuestion('');
+    setFlipAnswer('');
+    setFlipWarning(null);
+    setFlipError(null);
+    setExistingQuestions([]);
+    setFlipBusy(false);
+    return () => {
+      flipSeqRef.current += 1;
+    };
+  }, [cardId]);
 
   function closeFlipModal() {
     flipSeqRef.current += 1;
     setFlipOpen(false);
+    setFlipCreatedCardId(null);
+    setFlipSourceCardId(null);
+    setFlipError(null);
+    setFlipWarning(null);
+    setExistingQuestions([]);
   }
 
   async function openFlipModal() {
-    if (!detail || flipBusy) return;
+    if (!detail || flipBusy || detail.summary.id !== cardId) return;
     const { summary } = detail;
     const current = detail.revisions[0];
     const built = buildReversedCardDraft({
@@ -121,6 +141,9 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
       toast('error', '无法生成反向卡', built.error);
       return;
     }
+    const seq = ++flipSeqRef.current;
+    setFlipSourceCardId(summary.id);
+    setFlipCreatedCardId(null);
     setFlipConcept(built.draft.conceptName);
     setFlipQuestion(built.draft.question);
     setFlipAnswer(built.draft.answer);
@@ -128,49 +151,77 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
     setFlipError(null);
     setExistingQuestions([]);
     setFlipOpen(true);
-    const seq = ++flipSeqRef.current;
     try {
       const cards = await appService.listCards();
-      if (seq !== flipSeqRef.current) return;
+      if (seq !== flipSeqRef.current || summary.id !== cardId) return;
       setExistingQuestions(cards.filter((card) => card.status !== 'archived').map((card) => card.question));
     } catch (err) {
-      if (seq !== flipSeqRef.current) return;
+      if (seq !== flipSeqRef.current || summary.id !== cardId) return;
       setFlipError(`重复题面检查失败：${normalizeError(err).message}`);
     }
   }
 
   async function submitFlip(autoAccept: boolean) {
     if (!detail || flipBusy) return;
+    if (!flipSourceCardId || detail.summary.id !== flipSourceCardId || flipSourceCardId !== cardId) {
+      closeFlipModal();
+      return;
+    }
     if (!flipQuestion.trim() || !flipAnswer.trim()) {
       setFlipError('题目与答案都不能为空。');
       return;
     }
     const { summary } = detail;
     const current = detail.revisions[0];
+    const sourceCardId = flipSourceCardId;
+    const submitSeq = flipSeqRef.current;
     setFlipBusy(true);
     setFlipError(null);
     try {
-      const created = await appService.createCardDraft({
-        conceptName: flipConcept.trim() || `${summary.conceptName}（反向）`,
-        question: flipQuestion.trim(),
-        answer: flipAnswer.trim(),
-        evidenceChunkId: detail.evidence?.id ?? null,
-        evidenceExcerpt: current?.evidenceExcerpt ?? '',
-        exerciseOrigin: current?.exerciseOrigin ?? summary.exerciseOrigin,
-        originNote: '由原卡反转生成',
-        mode: summary.mode,
-        // CardSummary currently omits sessionId; retain it when supplied by the service.
-        sessionId: 'sessionId' in summary && typeof summary.sessionId === 'string' ? summary.sessionId : null,
-        tags: summary.tags,
-      });
-      if (autoAccept) await appService.acceptCard(created.summary.id);
+      let createdId = flipCreatedCardId;
+      if (createdId) {
+        if (!autoAccept) return;
+      } else {
+        const exerciseOrigin = current?.exerciseOrigin ?? summary.exerciseOrigin;
+        const flipOrigin = exerciseOrigin === 'source_exact' ? 'adapted' : exerciseOrigin;
+        const created = await appService.createCardDraft({
+          conceptName: flipConcept.trim() || `${summary.conceptName}（反向）`,
+          question: flipQuestion.trim(),
+          answer: flipAnswer.trim(),
+          evidenceChunkId: detail.evidence?.id ?? null,
+          evidenceExcerpt: current?.evidenceExcerpt ?? '',
+          exerciseOrigin: flipOrigin,
+          originNote: '由原卡反转生成',
+          mode: summary.mode,
+          // CardSummary currently omits sessionId; retain it when supplied by the service.
+          sessionId: 'sessionId' in summary && typeof summary.sessionId === 'string' ? summary.sessionId : null,
+          tags: summary.tags,
+        });
+        createdId = created.summary.id;
+        if (submitSeq !== flipSeqRef.current || sourceCardId !== cardId) return;
+        setFlipCreatedCardId(createdId);
+      }
+      if (submitSeq !== flipSeqRef.current || sourceCardId !== cardId) return;
+      if (autoAccept && createdId) {
+        try {
+          await appService.acceptCard(createdId);
+        } catch (error) {
+          await refreshOverview().catch(() => undefined);
+          if (submitSeq === flipSeqRef.current && sourceCardId === cardId) {
+            setFlipError(`反向卡草稿已保存，但加入复习队列失败：${normalizeError(error).message}；点击「加入复习队列」将直接启用已保存的草稿，不会重复建卡。`);
+          }
+          return;
+        }
+      }
+      if (submitSeq !== flipSeqRef.current || sourceCardId !== cardId) return;
       await refreshOverview();
+      if (submitSeq !== flipSeqRef.current || sourceCardId !== cardId) return;
       closeFlipModal();
       toast('success', '已创建反向卡', autoAccept ? '反向卡已加入复习队列。' : '反向卡已存为草稿，可稍后编辑并加入复习队列。');
     } catch (err) {
-      setFlipError(normalizeError(err).message);
+      if (submitSeq === flipSeqRef.current && sourceCardId === cardId) setFlipError(normalizeError(err).message);
     } finally {
-      setFlipBusy(false);
+      if (submitSeq === flipSeqRef.current) setFlipBusy(false);
     }
   }
 
@@ -742,7 +793,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
         open={flipOpen}
         title="生成反向问答卡"
         subtitle="互换当前卡片的题目与答案，创建前可自由微调。"
-        onClose={closeFlipModal}
+        onClose={() => { if (!flipBusy) closeFlipModal(); }}
         wide
       >
         {flipWarning ? <div className="flip-modal-warning">{flipWarning}</div> : null}
@@ -792,7 +843,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
           <button type="button" className="btn btn-ghost" disabled={flipBusy} onClick={closeFlipModal}>
             取消
           </button>
-          <button type="button" className="btn btn-subtle" disabled={flipBusy} onClick={() => void submitFlip(false)}>
+          <button type="button" className="btn btn-subtle" disabled={flipBusy || flipCreatedCardId !== null} onClick={() => void submitFlip(false)}>
             存为草稿
           </button>
           <button type="button" className="btn btn-primary" disabled={flipBusy} onClick={() => void submitFlip(true)}>

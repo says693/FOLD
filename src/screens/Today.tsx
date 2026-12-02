@@ -19,6 +19,13 @@ import {
   recordBackupExport,
   snoozeBackupReminder,
 } from '@/domain/backup-guard';
+import {
+  clearCatchupRestore,
+  computeCatchupPlan,
+  loadCatchupRestore,
+  saveCatchupRestore,
+} from '@/domain/catchup-plan';
+import type { CatchupRestoreSnapshot, CatchupTargetDays } from '@/domain/catchup-plan';
 import type { BlockedConcept, LearningInsights, QueuePreview } from '@/domain/types';
 import { computeStudyMilestones } from '@/domain/milestones';
 import { exportStudyDigestMarkdown } from '@/domain/study-digest';
@@ -83,11 +90,15 @@ export function TodayScreen() {
   const settings = useApp((state) => state.settings);
   const navigate = useApp((state) => state.navigate);
   const refreshAll = useApp((state) => state.refreshAll);
+  const saveStudySettings = useApp((state) => state.saveStudySettings);
   const toast = useApp((state) => state.toast);
   const [preview, setPreview] = useState<QueuePreview | null>(null);
   const [insights, setInsights] = useState<LearningInsights | null>(null);
   const [backupState, setBackupState] = useState(() => loadBackupGuardState());
   const [backingUp, setBackingUp] = useState(false);
+  const [catchupDays, setCatchupDays] = useState<CatchupTargetDays>(5);
+  const [catchupRestore, setCatchupRestore] = useState<CatchupRestoreSnapshot | null>(() => loadCatchupRestore());
+  const [catchupBusy, setCatchupBusy] = useState(false);
   const loadRevision = useRef(0);
 
   const load = useCallback(async () => {
@@ -126,6 +137,12 @@ export function TodayScreen() {
     totalReviews,
     state: backupState,
   });
+  const catchupPlan = insights ? computeCatchupPlan({
+    overdueCount: insights.overdueCount,
+    currentDailyNew: settings?.dailyNew ?? 10,
+    currentDailyReview: settings?.dailyReview ?? 50,
+    targetDays: catchupDays,
+  }) : null;
   const milestoneSummary = insights ? computeStudyMilestones({
     activeCards: overview?.activeCards ?? insights.activeCardCount,
     masteredCards: insights.mastery.mastered,
@@ -194,6 +211,59 @@ export function TodayScreen() {
 
   function snoozeBackup() {
     setBackupState(snoozeBackupReminder(7));
+  }
+
+  async function applyCatchup() {
+    if (!catchupPlan?.needed || catchupBusy) return;
+    setCatchupBusy(true);
+    try {
+      if (!catchupRestore) {
+        const snapshot: CatchupRestoreSnapshot = {
+          previousDailyNew: settings?.dailyNew ?? 10,
+          previousDailyReview: settings?.dailyReview ?? 50,
+          appliedAt: new Date().toISOString(),
+          targetDays: catchupDays,
+        };
+        saveCatchupRestore(snapshot);
+        setCatchupRestore(snapshot);
+      }
+      await saveStudySettings({
+        dailyNew: catchupPlan.recommendedDailyNew,
+        dailyReview: catchupPlan.recommendedDailyReview,
+        timezone: settings?.timezone ?? overview?.timezone ?? 'Asia/Shanghai',
+      });
+      await load();
+      toast('success', '追赶配额已应用', `已按 ${catchupDays} 天计划调整每日新卡与复习上限。`);
+    } catch (error) {
+      toast('error', '追赶配额应用失败', normalizeError(error).message);
+    } finally {
+      setCatchupBusy(false);
+    }
+  }
+
+  async function restoreCatchupSettings() {
+    if (!catchupRestore || catchupBusy) return;
+    setCatchupBusy(true);
+    try {
+      await saveStudySettings({
+        dailyNew: catchupRestore.previousDailyNew,
+        dailyReview: catchupRestore.previousDailyReview,
+        timezone: settings?.timezone ?? overview?.timezone ?? 'Asia/Shanghai',
+      });
+      clearCatchupRestore();
+      setCatchupRestore(null);
+      await load();
+      toast('success', '原配额已恢复', '每日新卡与复习上限已恢复到追赶计划前的设置。');
+    } catch (error) {
+      toast('error', '恢复原配额失败', normalizeError(error).message);
+    } finally {
+      setCatchupBusy(false);
+    }
+  }
+
+  function dismissCatchupRestore() {
+    clearCatchupRestore();
+    setCatchupRestore(null);
   }
 
   let heroTitle;
@@ -412,6 +482,53 @@ export function TodayScreen() {
                 </button>
               </div>
             </div>
+          ) : null}
+
+          {catchupPlan?.needed ? (
+            <section className="catchup-panel" aria-label="积压追赶计划">
+              <div className="catchup-head">
+                <strong>{catchupPlan.headline}</strong>
+                <span>{catchupPlan.detail}</span>
+              </div>
+              <div className="catchup-targets" role="group" aria-label="选择追赶天数">
+                {([3, 5, 7] as const).map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    className={`btn btn-sm ${catchupDays === days ? 'btn-primary' : 'btn-ghost'}`}
+                    aria-pressed={catchupDays === days}
+                    disabled={catchupBusy}
+                    onClick={() => setCatchupDays(days)}
+                  >
+                    {days} 天
+                  </button>
+                ))}
+              </div>
+              <div className="catchup-actions">
+                <button type="button" className="btn btn-sm btn-primary" disabled={catchupBusy} onClick={() => void applyCatchup()}>
+                  {catchupBusy ? '正在保存…' : '应用追赶配额'}
+                </button>
+                {catchupRestore ? (
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={catchupBusy} onClick={() => void restoreCatchupSettings()}>
+                    恢复原配额
+                  </button>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
+
+          {!catchupPlan?.needed && catchupRestore && insights && insights.overdueCount === 0 ? (
+            <section className="catchup-restore-banner" aria-label="恢复追赶前配额">
+              <span>积压已清空。可以恢复追赶计划前的每日配额，或保留当前设置。</span>
+              <div className="catchup-actions">
+                <button type="button" className="btn btn-sm btn-subtle" disabled={catchupBusy} onClick={() => void restoreCatchupSettings()}>
+                  恢复原配额
+                </button>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={catchupBusy} onClick={dismissCatchupRestore}>
+                  保持当前配额
+                </button>
+              </div>
+            </section>
           ) : null}
 
           <section className="today-section">

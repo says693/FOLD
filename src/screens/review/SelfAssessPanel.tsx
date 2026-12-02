@@ -1,4 +1,5 @@
 import { Sparkles } from 'lucide-react';
+import { AnswerDiffBox } from '@/components/AnswerDiffBox';
 import { SpeakButton } from '@/components/SpeakButton';
 import type { AttemptView } from '@/domain/types';
 
@@ -25,6 +26,7 @@ export function SelfAssessPanel({ attempt, onOpenCard }: { attempt: AttemptView;
           <SpeakButton key={attempt.id} text={attempt.revision.answer} label="朗读参考答案" />
         </div>
         <div className="self-answer">{attempt.revision.answer}</div>
+        <AnswerDiffBox userAnswer={attempt.firstAnswer} referenceAnswer={attempt.revision.answer} />
       </details>
       <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={onOpenCard}>
         查看原卡

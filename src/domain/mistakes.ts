@@ -69,6 +69,7 @@ export function buildMistakeEntries(input: {
     const errors = attempts.find((attempt) => attempt.feedback?.observedErrors?.length);
     entries.push({
       cardId: card.id,
+      cardStatus: card.status,
       conceptId: concept.id,
       conceptName: concept.name,
       question: revision?.question ?? '',

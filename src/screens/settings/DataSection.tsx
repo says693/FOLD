@@ -85,8 +85,13 @@ export function DataSection({ view, reload }: { view: SettingsView; reload: () =
     try {
       const raw = await readTextFile(file);
       const result = await appService.importJsonSnapshot(raw);
-      setBackupState(recordBackupExport(result.importedCards));
       await refreshWorkspace();
+      try {
+        const freshOverview = await appService.overview();
+        setBackupState(recordBackupExport(freshOverview.activeCards));
+      } catch {
+        setBackupState(recordBackupExport(result.importedCards));
+      }
       const message = `导入成功 · ${result.importedSources} 个来源 · ${result.importedCards} 张卡片 · ${result.importedReviews} 条复习记录`;
       setImportStatus({ ok: true, message });
       toast('success', message);

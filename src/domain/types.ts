@@ -1046,6 +1046,7 @@ export interface HeatmapCell {
 
 export interface MistakeEntry {
   cardId: string;
+  cardStatus?: CardStatus;
   conceptId: string;
   conceptName: string;
   question: string;

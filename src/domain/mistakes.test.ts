@@ -71,6 +71,17 @@ describe('buildMistakeEntries', () => {
     expect(input).toEqual(before);
   });
 
+  it('retains active, paused, and draft card statuses for mistake entries', () => {
+    const entries = buildMistakeEntries({
+      cards: [card('active'), card('paused', { status: 'paused' }), card('draft', { status: 'draft' })],
+      concepts: [concept('active'), concept('paused'), concept('draft')],
+      revisions: [], sources: [], attempts: [attempt('active'), attempt('paused'), attempt('draft')],
+    });
+    expect(Object.fromEntries(entries.map((entry) => [entry.cardId, entry.cardStatus]))).toEqual({
+      active: 'active', paused: 'paused', draft: 'draft',
+    });
+  });
+
   it('filters by card tags and independent reason predicates', () => {
     const input = {
       cards: [card('lapsed', { tags: ['重点'] }), card('wrong', { tags: ['复习'] }), card('both', { tags: ['重点'] })],

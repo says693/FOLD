@@ -1,15 +1,33 @@
+import { useEffect } from 'react';
 import { AlertTriangle, ArrowRight, ListChecks } from 'lucide-react';
+import type { ReviewSessionStats } from '@/domain/session-summary';
 import type { ReviewResult, TaskOutcome } from '@/domain/types';
 import { gradeLabel } from '@/lib/format';
 
 interface ReviewResultPanelProps {
   result: ReviewResult;
+  sessionStats?: ReviewSessionStats;
   onNext: () => void;
   onToday: () => void;
   onOpenCard: () => void;
 }
 
-export function ReviewResultPanel({ result, onNext, onToday, onOpenCard }: ReviewResultPanelProps) {
+export function ReviewResultPanel({ result, sessionStats, onNext, onToday, onOpenCard }: ReviewResultPanelProps) {
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if ((event.key !== 'Enter' && event.key !== ' ') || event.repeat || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        document.querySelector('[role="dialog"]')) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable ||
+        target.closest('[contenteditable="true"], INPUT, TEXTAREA, SELECT, BUTTON, A, SUMMARY'))) return;
+      event.preventDefault();
+      onNext();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onNext]);
+
   return (
     <div className="result-screen">
       <div className="result-seal">
@@ -28,6 +46,10 @@ export function ReviewResultPanel({ result, onNext, onToday, onOpenCard }: Revie
         评级 {result.grade} · {gradeLabel(result.grade)}。
         {result.alreadyExisted ? '已显示这次复习原有的排期。' : ''}
       </p>
+      {sessionStats && sessionStats.totalConfirmed > 0 ? (
+        <div className="session-summary-pill" role="status">{sessionStats.summaryText}</div>
+      ) : null}
+      <div className="result-shortcut-hint">按 Enter 或空格进入下一张</div>
       <div className="result-actions">
         <button type="button" className="btn btn-primary" onClick={onNext}>
           下一张 <ArrowRight size={14} />
@@ -45,12 +67,13 @@ export function ReviewResultPanel({ result, onNext, onToday, onOpenCard }: Revie
 
 interface ReviewEmptyProps {
   outcome: TaskOutcome | null;
+  sessionStats?: ReviewSessionStats;
   onToday: () => void;
   onLibrary: () => void;
   onPractice?: () => void;
 }
 
-export function ReviewEmpty({ outcome, onToday, onLibrary, onPractice }: ReviewEmptyProps) {
+export function ReviewEmpty({ outcome, sessionStats, onToday, onLibrary, onPractice }: ReviewEmptyProps) {
   const stats = outcome?.stats;
   const blocked = outcome?.blocked[0];
 
@@ -77,6 +100,18 @@ export function ReviewEmpty({ outcome, onToday, onLibrary, onPractice }: ReviewE
         <div className="blocked-strip" style={{ maxWidth: 420, textAlign: 'left' }}>
           <AlertTriangle size={15} />
           <div className="blocked-copy">{blocked.name}：{blocked.reason}</div>
+        </div>
+      ) : null}
+      {sessionStats && sessionStats.totalConfirmed > 0 ? (
+        <div className="session-summary-card">
+          <strong>本轮复习小结</strong>
+          <p>{sessionStats.summaryText}</p>
+          <div className="session-summary-grades">
+            <span>忘记 <strong>{sessionStats.gradeCounts[0]}</strong></span>
+            <span>困难 <strong>{sessionStats.gradeCounts[1]}</strong></span>
+            <span>正确 <strong>{sessionStats.gradeCounts[2]}</strong></span>
+            <span>轻松 <strong>{sessionStats.gradeCounts[3]}</strong></span>
+          </div>
         </div>
       ) : null}
       <div className="result-actions">

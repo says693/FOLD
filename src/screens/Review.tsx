@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorState, Loading } from '@/components/ui';
+import { recordSessionEntry, summarizeReviewSession, type ReviewSessionEntry, type ReviewSessionStats } from '@/domain/session-summary';
 import type { AttemptView, ReviewGrade, ReviewResult, Task, TaskOutcome } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { appService } from '@/services/app-service';
@@ -42,10 +43,20 @@ function idempotencyKey(attemptId: string): string {
 }
 
 export function ReviewScreen({ attemptId }: { attemptId: string | null }) {
-  return <ReviewSession key={attemptId} attemptId={attemptId} />;
+  const [sessionEntries, setSessionEntries] = useState<ReviewSessionEntry[]>([]);
+  const sessionStats = useMemo(() => summarizeReviewSession(sessionEntries), [sessionEntries]);
+  const onConfirmedEntry = useCallback((entry: ReviewSessionEntry) => {
+    setSessionEntries((entries) => recordSessionEntry(entries, entry));
+  }, []);
+
+  return <ReviewSession key={attemptId} attemptId={attemptId} onConfirmedEntry={onConfirmedEntry} sessionStats={sessionStats} />;
 }
 
-function ReviewSession({ attemptId }: { attemptId: string | null }) {
+function ReviewSession({ attemptId, onConfirmedEntry, sessionStats }: {
+  attemptId: string | null;
+  onConfirmedEntry: (entry: ReviewSessionEntry) => void;
+  sessionStats: ReviewSessionStats;
+}) {
   const navigate = useApp((state) => state.navigate);
   const overview = useApp((state) => state.overview);
   const reviewNavTick = useApp((state) => state.reviewNavTick);
@@ -268,6 +279,15 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
         grade,
         idempotencyKey: idemRef.current,
       });
+      onConfirmedEntry({
+        attemptId: attempt.id,
+        cardId: attempt.cardId,
+        conceptName: attempt.card.conceptName,
+        grade,
+        latencyMs: attempt.latencyMs ?? null,
+        intervalDays: next.intervalDays,
+        alreadyExisted: next.alreadyExisted,
+      });
       setResult(next);
       applyOverview(next.overview);
       void refreshOverview();
@@ -319,7 +339,7 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
     return (
       <div className="review-screen">
         <ReviewHeader result={result} onLeave={goBack} />
-        <ReviewResultPanel result={result} onNext={() => void open(null)} onToday={goToday} onOpenCard={openCard} />
+        <ReviewResultPanel result={result} sessionStats={sessionStats} onNext={() => void open(null)} onToday={goToday} onOpenCard={openCard} />
       </div>
     );
   }
@@ -330,6 +350,7 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
         <ReviewHeader onLeave={goBack} />
         <ReviewEmpty
           outcome={emptyOutcome}
+          sessionStats={sessionStats}
           onToday={goToday}
           onLibrary={() => navigate({ name: 'library' })}
           onPractice={(overview?.activeCards ?? 0) > 0 ? () => navigate({ name: 'practice', scope: { kind: 'all' } }) : undefined}

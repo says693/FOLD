@@ -1,6 +1,7 @@
 export const BACKUP_GUARD_STORAGE_KEY = 'fold.backupGuard.v1';
 
 const DAY_MS = 86_400_000;
+const MAX_SNOOZE_MS = 90 * DAY_MS;
 const forbiddenKeys = new Set(['__proto__', 'prototype', 'constructor']);
 const EMPTY_STATE: BackupGuardState = {
   lastExportedAt: null,
@@ -145,7 +146,10 @@ export function evaluateBackupReminder(input: {
   const activeCards = nonNegativeInteger(input.activeCards);
   const totalReviews = nonNegativeInteger(input.totalReviews);
   const nowMs = input.now?.getTime() ?? Date.now();
-  const lastExportedAt = parsedTimestamp(input.state.lastExportedAt);
+  const parsedLastExportedAt = parsedTimestamp(input.state.lastExportedAt);
+  const lastExportedAt = parsedLastExportedAt !== null && parsedLastExportedAt > nowMs + DAY_MS
+    ? null
+    : parsedLastExportedAt;
   const daysSinceBackup = lastExportedAt === null
     ? null
     : Math.max(0, Math.floor((nowMs - lastExportedAt) / DAY_MS));
@@ -157,7 +161,7 @@ export function evaluateBackupReminder(input: {
   if (activeCards < 15 && totalReviews < 30) return quiet;
 
   const snoozedUntil = parsedTimestamp(input.state.snoozedUntil);
-  if (snoozedUntil !== null && snoozedUntil > nowMs) return quiet;
+  if (snoozedUntil !== null && snoozedUntil > nowMs && snoozedUntil <= nowMs + MAX_SNOOZE_MS) return quiet;
 
   if (lastExportedAt === null) {
     const level = activeCards >= 50 || totalReviews >= 100 ? 'warn' : 'info';

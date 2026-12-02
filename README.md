@@ -42,7 +42,7 @@
 - **自由刷题 / Cram**：`PracticeScreen`（`src/screens/Practice.tsx`）支持全部启用卡、薄弱题、按来源筛选与乱序。遵守 **A13 盲测**：先回忆，再主动显示答案；「已掌握」与「再练一遍」只改变本轮界面状态。遵守 **A36 只读隔离**：不修改 `dueOn`、`completedToday` 或复习历史，不消耗正式复习额度。
 - **学习洞察**：`InsightsCard`（`src/components/InsightsCard.tsx`）与 `src/domain/insights.ts` 提供新卡、巩固中、已掌握、薄弱四档分布、逾期徽标和七日到期预测。`BeginnerGuideCard`（`src/components/BeginnerGuideCard.tsx`）提供可收起的新手指引，收起状态在浏览器保留。
 
-## Wave 1–8 功能
+## Wave 1–9 功能
 
 - **Wave 1**：卡片题面支持 `{{...}}` 与 `{{c1::答案::提示}}` 挖空语法；`src/domain/cloze.ts` 解析挖空，`src/components/ClozeText.tsx` 在揭示前遮住答案。卡片标签通过 `TagCount`、`listTags`、`updateCardTags` 管理，卡片列表支持多选与 `bulkUpdateCards` 批量操作。`src/data/starter-packs.ts` 提供 6 组精选学习包；`.foldpack.json` 使用 `fold-pack/1` 格式，通过 `src/domain/study-pack.ts` 校验和序列化，并由 `src/components/StudyPackModal.tsx` 导入或导出。
 - **Wave 2**：错题本由 `src/domain/mistakes.ts` 汇总，`src/screens/Mistakes.tsx` 提供筛选和 Markdown 导出。`src/domain/study-plan.ts` 与 `src/components/ExamGoalCard.tsx` 根据考试日期给出倒计时和每日配额建议。`src/domain/insights.ts` 与 `src/components/InsightsCard.tsx` 展示 84 天复习热力图。`src/lib/speech.ts` 和 `src/components/SpeakButton.tsx` 使用浏览器 Web Speech API 朗读；挖空题在答案揭示前按遮罩文本朗读。`src/components/FocusTimerPill.tsx` 提供专注与短休计时。
@@ -52,6 +52,7 @@
 - **Wave 6**：新增实时制卡质量体检（`src/domain/card-linter.ts`、`src/components/CardLintHints.tsx`），在手写卡片与卡片编辑页即时提示未闭合挖空、提示漏答案、题干剧透、过长题干/答案、一题多问与无解释是非答；新增离线可打印 A4 复习单与考前默写卷（`src/domain/print-sheet.ts`、`src/components/PrintSheetModal.tsx`），接入卡片库、批量多选与错题本，默写卷严格遵循 A13 将参考答案放入独立分页附页并对所有字段做 HTML 转义与密钥脱敏；新增记忆留存率、近 7/30 天留存、评分分布与最佳学习时段统计（`src/domain/retention.ts`、`InsightsCard`）；同步修复 Wave 5 回归审计发现的 5 项边界问题（跨挖空同词提示过滤、自动跟读语音出错即停不误计掌握、关态范围同步、错误边界重试重建懒加载包装器，以及弹窗加载期 `Escape` 关闭与遮罩隔离）。
 - **Wave 7**：正式复习评级按钮集成精确 `fold-sm2e-1` 下次复习间隔预览（`previewScheduleGrades` / `formatIntervalLabel`，调用真实 `applyGrade` 纯计算，仅在答后评级区展示）；复习页新增持久化「专注模式 / 退出专注」（`localStorage` 键 `fold.reviewZenMode`，通过 `data-review-zen="1"` 隐藏顶部导航栏并在退出/卸载时自动清理）；自由刷题新增浏览器本地自定义突击预设（`src/domain/cram-presets.ts`，`fold.cramPresets.v1`，最多保存 12 套范围/模式/乱序组合，严格遵守 A13/A36）；卡片库新增懒加载「卡片体检」整库审计弹窗（`src/components/DeckHealthModal.tsx`，chunk `3.95 kB`，每批 10 张扫描最近更新最多 200 张未归档卡片并支持一键跳转原卡修改，只读不改排期）；同步修复 Wave 6 回归审计全部 3 项问题（留存时段按配置 IANA 时区 `state.study.timezone` 统计、过滤非法评分值、`PrintSheetModal` 卸载清理 Blob URL 与定时器）。
 - **Wave 8**：新增浏览器本地备份安全守护（`src/domain/backup-guard.ts`，`fold.backupGuard.v1`，对新用户保持静默，未导出、超 14 天未更新或新增 25 张卡时在今日页提醒「一键备份 JSON / 7 天后再提醒」，并在设置数据页展示最近备份日期，严格遵守 A36）；卡片详情页新增「生成反向卡」弹窗（`src/domain/card-flip.ts`、`src/screens/CardDetail.tsx`），支持标准问答互换、挖空展开提醒、实时质量体检与异步重复题面检测，可存为草稿或直接加入队列；错题本新增「顽固卡雷达」（`src/domain/leech.ts`、`src/screens/Mistakes.tsx`），综合遗忘/判错记录与卡片质量规则识别高消耗卡片，给出拆分/改写/暂停建议并支持跳转改写或暂停减负；同步修复 Wave 7 回归审计全部 3 项问题（`RatingDock` 优先拦截输入框内快捷键避免 `Ctrl/⌘+Enter` 误确认评级、`Review` 在结果页清理 `data-review-zen` 恢复顶栏、`cram-presets` 加载时按 ID 与大小写不敏感名称去重后再限 12 条）。
+- **Wave 9**：新增零外发离线作答关键词对比（`src/domain/answer-diff.ts`、`src/components/AnswerDiffBox.tsx`，chunk `3.79 kB`），支持中英混排要点覆盖率与遗漏词提示，仅在自评展开参考答案与自由刷题揭晓后展示（严格遵守 A13/A36）；正式复习新增内存级本轮复习统计（`src/domain/session-summary.ts`、`Review.tsx` / `ReviewStates.tsx`），在确认结果页与清空页展示本轮确认数、记住率与均速，并支持结果页按 `Enter` / 空格进入下一张（含弹窗与交互控件焦点隔离）；今日页新增逾期积压追赶配额计划（`src/domain/catchup-plan.ts`，`fold.catchupRestore.v1`），逾期达到 10 项时提供 3/5/7 天分摊方案与一键应用/恢复原配额；同步修复 Wave 8 回归审计全部 8 项问题（`CardDetail` 切换 `cardId` 重置反转弹窗并绑定来源卡、入队失败保留草稿 ID 避免重复建卡、`source_exact` 反转映射为 `adapted`、提交期锁定关闭、`card-flip` 拒绝空/仅提示挖空并独立展开双侧挖空、`backup-guard` 拦截异常未来导出与超 90 天静默时间、`DataSection` 导入快照后按实际启用卡数更新基线、`MistakeEntry` 补齐 `cardStatus` 禁止对已暂停/草稿顽固卡再次暂停）。
 
 ## 离线、模型与数据
 
@@ -79,11 +80,11 @@ npm run preview
 
 | 检查 | 命令与范围 |
 | --- | --- |
-| 单元测试 | `npm test` → `vitest run`：31 个测试文件、330 项测试（Wave 8 落地后的基线） |
+| 单元测试 | `npm test` → `vitest run`：34 个测试文件、361 项测试（Wave 9 落地后的基线） |
 | 类型检查 | `npm run typecheck` → `tsc --noEmit --pretty false`；启用 `strict`、`noUnusedLocals`、`noUnusedParameters` |
 | 生产构建 | `npm run build` → `tsc --noEmit && vite build` |
 | 端到端测试 | `npm run test:e2e` → `playwright test`：当前完整 Tier 1–5 基线为 146 项（Tier 1–4 为 140 项，Tier 5 为 6 项），对应 Phase C 提交 `7eccc26` |
 
 E2E 前先运行 `npm run build`。`playwright.config.ts` 在 `http://127.0.0.1:4173` 启动生产 `vite preview` 服务，读取 `dist/`；默认使用已安装的 Chrome，可通过 `PW_CHANNEL` 指定浏览器通道。
 
-Wave 1–8 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。Tier 1–5 的 146 项是 Phase C（提交 `7eccc26`）记录的最新完整验证基线，不代表 Wave 1–8 已完成全量 E2E 回归。
+Wave 1–9 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。Tier 1–5 的 146 项是 Phase C（提交 `7eccc26`）记录的最新完整验证基线，不代表 Wave 1–9 已完成全量 E2E 回归。

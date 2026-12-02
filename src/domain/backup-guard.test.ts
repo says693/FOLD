@@ -169,6 +169,15 @@ describe('evaluateBackupReminder', () => {
     })).toMatchObject({ daysSinceBackup: 0, cardsAddedSinceBackup: 24, shouldRemind: false });
   });
 
+  it('treats implausibly future exports as never exported', () => {
+    expect(evaluate({
+      state: { ...emptyState, lastExportedAt: '2099-01-01T00:00:00.000Z' },
+      activeCards: 20,
+    })).toMatchObject({
+      shouldRemind: true, reason: 'never_exported', daysSinceBackup: null, cardsAddedSinceBackup: 20,
+    });
+  });
+
   it('reminds at 25 cards added after the last export', () => {
     const status = evaluate({
       activeCards: 45,
@@ -194,5 +203,15 @@ describe('evaluateBackupReminder', () => {
       state: { ...recentExport, snoozedUntil: null, lastExportedAt: '2026-05-01T12:00:00.000Z' },
       activeCards: 50,
     })).toMatchObject({ reason: 'stale_backup', daysSinceBackup: 31 });
+  });
+
+  it('ignores snoozes beyond the supported 90-day horizon', () => {
+    expect(evaluate({
+      state: {
+        lastExportedAt: now.toISOString(), lastExportedCards: 10,
+        snoozedUntil: '2099-01-01T00:00:00.000Z',
+      },
+      activeCards: 50,
+    })).toMatchObject({ shouldRemind: true, reason: 'many_new_cards' });
   });
 });

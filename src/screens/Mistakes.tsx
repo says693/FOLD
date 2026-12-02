@@ -118,7 +118,8 @@ export function MistakesScreen() {
   }, [notes, toast]);
 
   async function pauseLeech(cardId: string) {
-    if (pausingCardId !== null || pausedIds[cardId]) return;
+    const entry = mistakes.find((item) => item.cardId === cardId);
+    if (pausingCardId !== null || pausedIds[cardId] || !entry || entry.cardStatus === 'paused' || entry.cardStatus === 'draft') return;
     setPausingCardId(cardId);
     try {
       await appService.pauseCard(cardId, '顽固卡暂停整理');
@@ -210,8 +211,12 @@ export function MistakesScreen() {
             <p>反复遗忘或答错的卡片，建议改写、拆分，或暂时暂停，减轻复习负担。</p>
           </div>
           <div className="leech-radar-list">
-            {(leechExpanded ? leechReport.items : leechReport.items.slice(0, 5)).map((item) => (
-              <article className="leech-row" key={item.entry.cardId}>
+            {(leechExpanded ? leechReport.items : leechReport.items.slice(0, 5)).map((item) => {
+              const isPaused = item.entry.cardStatus === 'paused' || Boolean(pausedIds[item.entry.cardId]);
+              const isDraft = item.entry.cardStatus === 'draft';
+              const isPausing = pausingCardId === item.entry.cardId;
+              return (
+                <article className="leech-row" key={item.entry.cardId}>
                 <div className="leech-row-head">
                   <strong>{item.entry.conceptName}</strong>
                   <span className={`chip ${item.severity === 'critical' ? 'chip-danger' : 'chip-amber'}`}>
@@ -233,15 +238,16 @@ export function MistakesScreen() {
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
-                    disabled={pausedIds[item.entry.cardId] || pausingCardId === item.entry.cardId}
+                    disabled={isPaused || isDraft || isPausing}
                     onClick={() => void pauseLeech(item.entry.cardId)}
                   >
                     <Pause size={13} aria-hidden="true" />
-                    {pausedIds[item.entry.cardId] ? '已暂停' : pausingCardId === item.entry.cardId ? '正在暂停…' : '暂停减负'}
+                    {isPaused ? '已暂停' : isDraft ? '草稿未入队' : isPausing ? '正在暂停…' : '暂停减负'}
                   </button>
                 </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
           {leechReport.items.length > 5 ? (
             <button

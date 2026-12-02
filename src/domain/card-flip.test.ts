@@ -33,9 +33,20 @@ describe('buildReversedCardDraft', () => {
       draft: {
         conceptName: 'Geography（反向）', question: 'Europe', answer: 'Paris is the capital of France?',
         tags: [], hasClozeWarning: true,
-        warning: '原题包含挖空语法，生成反向卡时已自动展开为普通问答，创建后可按需微调。',
+        warning: '原卡包含挖空语法，生成反向卡时已自动展开为普通问答，创建后可按需微调。',
       },
     });
+  });
+
+  it('expands answer-only clozes independently and adds the cloze warning', () => {
+    expect(buildReversedCardDraft({ conceptName: 'Paris', question: 'Capital of France?', answer: '{{c1::Paris}}' }))
+      .toMatchObject({
+        ok: true,
+        draft: {
+          question: 'Paris', answer: 'Capital of France?', hasClozeWarning: true,
+          warning: '原卡包含挖空语法，生成反向卡时已自动展开为普通问答，创建后可按需微调。',
+        },
+      });
   });
 
   it('rejects blank inputs and fields emptied by cloze expansion', () => {
@@ -44,10 +55,18 @@ describe('buildReversedCardDraft', () => {
     expect(buildReversedCardDraft({ conceptName: 'x', question: 'question', answer: ' ' }))
       .toEqual({ ok: false, error: '题目和答案都不能为空。' });
     expect(buildReversedCardDraft({ conceptName: 'x', question: '{{c1:: }}', answer: 'answer' }))
-      .toEqual({ ok: false, error: '挖空展开后题目或答案为空，无法生成反向卡。' });
+      .toEqual({ ok: false, error: '题目或答案包含空的挖空占位，请先补充内容后再生成反向卡。' });
     expect(buildReversedCardDraft({ conceptName: 'x', question: '{{c1::answer}}', answer: '{{c1:: }}' }))
-      .toEqual({ ok: false, error: '挖空展开后题目或答案为空，无法生成反向卡。' });
+      .toEqual({ ok: false, error: '题目或答案包含空的挖空占位，请先补充内容后再生成反向卡。' });
   });
+
+  it.each(['{{}}', '{{   }}', '{{c1::}}', '{{c1::   }}', '{{c1::::hint}}'])(
+    'rejects an empty or hint-only cloze in either field: %s', (cloze) => {
+      const expected = { ok: false, error: '题目或答案包含空的挖空占位，请先补充内容后再生成反向卡。' };
+      expect(buildReversedCardDraft({ conceptName: 'x', question: cloze, answer: 'answer' })).toEqual(expected);
+      expect(buildReversedCardDraft({ conceptName: 'x', question: 'question', answer: cloze })).toEqual(expected);
+    },
+  );
 
   it('uses a fallback name, adds the reverse suffix once, and strips it on a double flip', () => {
     const create = (conceptName: string) => buildReversedCardDraft({ conceptName, question: 'q', answer: 'a' });

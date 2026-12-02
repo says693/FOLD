@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Layers } from 'lucide-react';
 
+import { AnswerDiffBox } from '@/components/AnswerDiffBox';
 import { ClozeText } from '@/components/ClozeText';
 import { FocusTimerPill } from '@/components/FocusTimerPill';
 import { SpeakButton } from '@/components/SpeakButton';
@@ -589,6 +590,9 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
                     <div className="practice-answer-box">
                       <div className="practice-answer-head"><strong>参考答案</strong><SpeakButton text={currentCard.answer} label="朗读答案" /></div>
                       <p>{currentCard.answer}</p>
+                      {mode === 'recall' && revealed && recall.trim().length > 0 ? (
+                        <AnswerDiffBox userAnswer={recall} referenceAnswer={currentCard.answer} />
+                      ) : null}
                       {currentCard.evidenceExcerpt ? <blockquote>{currentCard.evidenceExcerpt}</blockquote> : null}
                     </div>
                     <div className="practice-controls">
