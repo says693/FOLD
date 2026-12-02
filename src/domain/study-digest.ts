@@ -16,7 +16,7 @@ export function exportStudyDigestMarkdown(input: {
   const mastery = insights.mastery;
   const percent = (count: number) => mastery.total > 0 ? Math.round((count / mastery.total) * 100) : 0;
   const lines = [
-    `# 折页学习周报（${input.localDate}）`,
+    `# 折页学习周报（${redactSecretText(input.localDate)}）`,
     '',
     `- 连续坚持 ${input.streak} 天`,
     `- 今日完成 ${input.completedToday}`, 

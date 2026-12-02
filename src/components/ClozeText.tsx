@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { parseClozeSegments } from '@/domain/cloze';
+import { isSafeClozeHint, parseClozeSegments } from '@/domain/cloze';
 
 export function ClozeText({ text, revealed }: { text: string; revealed: boolean }) {
   return (
@@ -12,7 +12,7 @@ export function ClozeText({ text, revealed }: { text: string; revealed: boolean 
         if (!revealed) {
           return (
             <span key={index} className="cloze-blank" aria-label="待填空">
-              {seg.hint ? `[ ____（${seg.hint}）]` : '[ ____ ]'}
+              {isSafeClozeHint(seg.hint ?? undefined, seg.answer) ? `[ ____（${seg.hint}）]` : '[ ____ ]'}
             </span>
           );
         }

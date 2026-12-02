@@ -1,4 +1,5 @@
 import type { LearningInsights, PracticeScope } from '@/domain/types';
+import type { MilestoneSummary } from '@/domain/milestones';
 
 export function InsightsCard({
   insights,
@@ -6,12 +7,14 @@ export function InsightsCard({
   onOpenCards,
   onOpenMistakes,
   onExportDigest,
+  milestoneSummary,
 }: {
   insights: LearningInsights;
   onPractice: (scope: PracticeScope) => void;
   onOpenCards: (status?: string) => void;
   onOpenMistakes?: () => void;
   onExportDigest?: () => void | Promise<void>;
+  milestoneSummary?: MilestoneSummary;
 }) {
   if (
     insights.activeCardCount === 0 &&
@@ -77,6 +80,21 @@ export function InsightsCard({
           薄弱 <strong>{insights.mastery.weak}</strong>
         </span>
       </div>
+
+      {milestoneSummary ? (
+        <div className="milestones-strip">
+          <div className="milestones-head">学习里程碑 · {milestoneSummary.unlockedCount}/{milestoneSummary.totalCount}</div>
+          <p className="milestone-next-hint">{milestoneSummary.nextHint}</p>
+          <div className="milestone-grid">
+            {milestoneSummary.milestones.map((milestone) => (
+              <div className={`milestone-pill${milestone.unlocked ? ' unlocked' : ''}`} key={milestone.id}>
+                <strong>{milestone.title}</strong>
+                <span>{milestone.unlocked ? '✓' : `${milestone.current}/${milestone.target}`}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div className="forecast-chart" aria-label="未来七日到期卡片预测">
         {insights.next7.map((day) => {

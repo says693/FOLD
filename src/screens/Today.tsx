@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import type { BlockedConcept, LearningInsights, QueuePreview } from '@/domain/types';
+import { computeStudyMilestones } from '@/domain/milestones';
 import { exportStudyDigestMarkdown } from '@/domain/study-digest';
 import { BeginnerGuideCard } from '@/components/BeginnerGuideCard';
 import { ExamGoalCard } from '@/components/ExamGoalCard';
@@ -101,6 +102,14 @@ export function TodayScreen() {
   const newLimit = overview?.newLimit ?? 10;
   const reviewLimit = overview?.reviewLimit ?? 50;
   const reviewRemaining = Math.max(0, reviewLimit - served);
+  const milestoneSummary = insights ? computeStudyMilestones({
+    activeCards: overview?.activeCards ?? insights.activeCardCount,
+    masteredCards: insights.mastery.mastered,
+    totalReviews: Math.max(completed, insights.heatmap.reduce((sum, day) => sum + day.count, 0)),
+    streakDays: overview?.streakDays ?? 0,
+    completedToday: completed,
+    dueCount: due,
+  }) : undefined;
   const newRemaining = Math.max(0, newLimit - newServed);
   const freshToday = Math.min(fresh, newRemaining);
   const totalDayTarget = Math.max(
@@ -462,6 +471,7 @@ export function TodayScreen() {
           {insights ? (
             <InsightsCard
               insights={insights}
+              milestoneSummary={milestoneSummary}
               onPractice={(scope) => navigate({ name: 'practice', scope })}
               onOpenCards={(status) => navigate({ name: 'cards', status })}
               onOpenMistakes={() => navigate({ name: 'mistakes' })}

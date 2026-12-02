@@ -50,6 +50,7 @@ export function FocusTimerPill({ compact = false }: { compact?: boolean }) {
   const [isRunning, setIsRunning] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const controlRef = useRef<HTMLDivElement>(null);
+  const endAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     const dateInterval = window.setInterval(() => setTodayDate(localDateKey()), 60_000);
@@ -62,14 +63,21 @@ export function FocusTimerPill({ compact = false }: { compact?: boolean }) {
 
   useEffect(() => {
     if (!isRunning) return;
-    const interval = window.setInterval(() => {
-      setSecondsLeft((current) => Math.max(0, current - 1));
-    }, 1000);
-    return () => window.clearInterval(interval);
+    const updateRemaining = () => {
+      if (endAtRef.current === null) return;
+      setSecondsLeft(Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000)));
+    };
+    const interval = window.setInterval(updateRemaining, 1000);
+    document.addEventListener('visibilitychange', updateRemaining);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', updateRemaining);
+    };
   }, [isRunning]);
 
   useEffect(() => {
     if (!isRunning || secondsLeft !== 0) return;
+    endAtRef.current = null;
     setIsRunning(false);
     if (timerMode === 'focus') {
       const date = localDateKey();
@@ -103,6 +111,7 @@ export function FocusTimerPill({ compact = false }: { compact?: boolean }) {
   const timerLabel = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 
   function choosePreset(preset: (typeof presets)[number]) {
+    endAtRef.current = null;
     setIsRunning(false);
     setSelectedMinutes(preset.minutes);
     setTimerMode(preset.mode);
@@ -111,14 +120,24 @@ export function FocusTimerPill({ compact = false }: { compact?: boolean }) {
 
   function toggleTimer() {
     if (isRunning) {
+      if (endAtRef.current !== null) {
+        const remaining = Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
+        setSecondsLeft(remaining);
+        // Let the completion effect record a session that has already ended.
+        if (remaining === 0) return;
+      }
+      endAtRef.current = null;
       setIsRunning(false);
       return;
     }
-    if (secondsLeft === 0) setSecondsLeft(selectedMinutes * 60);
+    const remaining = secondsLeft === 0 ? selectedMinutes * 60 : secondsLeft;
+    setSecondsLeft(remaining);
+    endAtRef.current = Date.now() + remaining * 1000;
     setIsRunning(true);
   }
 
   function resetTimer() {
+    endAtRef.current = null;
     setIsRunning(false);
     setSecondsLeft(selectedMinutes * 60);
   }

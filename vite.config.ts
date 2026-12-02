@@ -21,9 +21,12 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (/\/node_modules\/(react|react-dom|zustand)\//.test(id)) return 'react-vendor';
-          if (/\/node_modules\/(markdown-it|dompurify)\//.test(id)) return 'markdown-vendor';
-          if (/\/node_modules\/lucide-react\//.test(id)) return 'icons-vendor';
+          if (/[\\/]node_modules[\\/](react|react-dom|zustand)[\\/]/.test(id)) return 'react-vendor';
+          if (/[\\/]node_modules[\\/](markdown-it|dompurify)[\\/]/.test(id)) return 'markdown-vendor';
+          if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return 'icons-vendor';
+          // Keep modal-only starter packs out of the eagerly imported source catalog.
+          if (/[\\/]src[\\/]data[\\/]starter-packs\.ts$/.test(id)) return 'starter-packs';
+          if (/[\\/]src[\\/]data[\\/]/.test(id)) return 'study-data';
         },
       },
     },

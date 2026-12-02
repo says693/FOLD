@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Layers } from 'lucide-react';
 
 import { ClozeText } from '@/components/ClozeText';
@@ -9,11 +9,13 @@ import { hasCloze } from '@/domain/cloze';
 import { buildMultipleChoiceQuestion } from '@/domain/quiz';
 import type { LearningInsights, PracticeCardItem, PracticeScope, TagCount } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
-import { stopSpeaking } from '@/lib/speech';
+import { isSpeechSupported, speakText, stopSpeaking } from '@/lib/speech';
 import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
 
 type PracticeMode = 'recall' | 'quiz';
+
+const ContrastModal = lazy(() => import('@/components/ContrastModal').then((module) => ({ default: module.ContrastModal })));
 
 export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const navigate = useApp((state) => state.navigate);
@@ -48,6 +50,21 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const loadSeqRef = useRef(0);
+  const autoAudioTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoAudioStepRef = useRef(0);
+  const autoAudioScopeRef = useRef(currentScope);
+  const [autoAudio, setAutoAudio] = useState(false);
+  const [autoAudioStatus, setAutoAudioStatus] = useState('');
+  const [contrastOpen, setContrastOpen] = useState(false);
+
+  const cancelAutoAudio = useCallback(() => {
+    autoAudioStepRef.current += 1;
+    if (autoAudioTimerRef.current !== null) clearTimeout(autoAudioTimerRef.current);
+    autoAudioTimerRef.current = null;
+    setAutoAudioStatus('');
+    stopSpeaking();
+  }, []);
 
   useEffect(() => {
     setKind(scope?.kind ?? 'all');
@@ -57,6 +74,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   }, [scope?.kind, scope?.sourceId, scope?.tag, scope?.shuffle]);
 
   const load = useCallback(async () => {
+    const reqId = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     setMissedCardIds([]);
@@ -68,6 +86,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
         appService.listPracticeCards(currentScope),
         currentScope.kind === 'all' ? Promise.resolve(null) : appService.listPracticeCards({ kind: 'all' }),
       ]);
+      if (reqId !== loadSeqRef.current) return;
       setPracticeSources(insights.practiceSources);
       setPracticeTags(tags);
       setCards(rows);
@@ -82,13 +101,14 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
       setQuizAttemptCount(0);
       setQuizSkippedCount(0);
     } catch (err) {
-      setError(normalizeError(err).message);
+      if (reqId === loadSeqRef.current) setError(normalizeError(err).message);
     } finally {
-      setLoading(false);
+      if (reqId === loadSeqRef.current) setLoading(false);
     }
   }, [currentScope]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => () => { loadSeqRef.current += 1; }, []);
 
   const currentCard = cards[index];
   const quizQuestion = useMemo(
@@ -100,10 +120,96 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const finished = !loading && !error && cards.length > 0 && index >= cards.length;
   const practicedCount = mastered + requeued + quizSkippedCount;
 
+  useEffect(() => {
+    if (!autoAudio) return undefined;
+    if (autoAudioScopeRef.current !== currentScope) {
+      autoAudioScopeRef.current = currentScope;
+      setAutoAudio(false);
+      cancelAutoAudio();
+      return undefined;
+    }
+    if (mode !== 'recall' || !isSpeechSupported() || !currentCard || loading || finished || contrastOpen) {
+      setAutoAudio(false);
+      cancelAutoAudio();
+      return undefined;
+    }
+
+    const stepToken = ++autoAudioStepRef.current;
+    let stage: 'question' | 'thinking' | 'answer' | 'done' = 'question';
+    const current = () => autoAudioStepRef.current === stepToken;
+    const clearTimer = () => {
+      if (autoAudioTimerRef.current !== null) clearTimeout(autoAudioTimerRef.current);
+      autoAudioTimerRef.current = null;
+    };
+    const scheduleNext = () => {
+      if (!current() || stage !== 'answer') return;
+      stage = 'done';
+      setAutoAudioStatus('即将进入下一题…');
+      autoAudioTimerRef.current = setTimeout(() => {
+        if (!current()) return;
+        autoAudioTimerRef.current = null;
+        setMastered((count) => count + 1);
+        setIndex((value) => value + 1);
+        setRevealed(false);
+        setRecall('');
+        setAutoAudioStatus('');
+      }, 2000);
+    };
+    const speakAnswer = () => {
+      if (!current() || stage !== 'thinking') return;
+      stage = 'answer';
+      setRevealed(true);
+      setAutoAudioStatus('正在朗读答案…');
+      const started = speakText(currentCard.answer, {
+        onEnd: scheduleNext,
+        onError: () => {
+          if (!current() || stage !== 'answer') return;
+          clearTimer();
+          autoAudioTimerRef.current = setTimeout(scheduleNext, 500);
+        },
+      });
+      if (!started) {
+        clearTimer();
+        autoAudioTimerRef.current = setTimeout(scheduleNext, 500);
+      }
+    };
+    const scheduleThinking = () => {
+      if (!current() || stage !== 'question') return;
+      stage = 'thinking';
+      clearTimer();
+      setAutoAudioStatus('思考中（3 秒后揭晓答案）…');
+      autoAudioTimerRef.current = setTimeout(speakAnswer, 3000);
+    };
+
+    setAutoAudioStatus('正在朗读题目…');
+    const started = speakText(currentCard.question, {
+      clozeMasked: true,
+      onEnd: scheduleThinking,
+      onError: () => {
+        if (!current() || stage !== 'question') return;
+        clearTimer();
+        autoAudioTimerRef.current = setTimeout(scheduleThinking, 500);
+      },
+    });
+    if (!started) {
+      clearTimer();
+      autoAudioTimerRef.current = setTimeout(scheduleThinking, 500);
+    }
+
+    return () => {
+      clearTimer();
+      if (autoAudioStepRef.current === stepToken) autoAudioStepRef.current += 1;
+      setAutoAudioStatus('');
+      stopSpeaking();
+    };
+  }, [autoAudio, mode, currentScope, currentCard?.cardId, index, loading, finished, contrastOpen, cancelAutoAudio]);
+
   useEffect(() => () => stopSpeaking(), [currentCard?.cardId, index, currentScope]);
 
   const answerCurrent = useCallback(() => {
     if (!currentCard) return;
+    setAutoAudio(false);
+    cancelAutoAudio();
     touchStart.current = null;
     if (!revealed) {
       setRevealed(true);
@@ -114,10 +220,12 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     setRevealed(false);
     setSelectedChoiceId(null);
     setRecall('');
-  }, [currentCard, revealed]);
+  }, [cancelAutoAudio, currentCard, revealed]);
 
   const requeueCurrent = useCallback(() => {
     if (!revealed || !currentCard) return;
+    setAutoAudio(false);
+    cancelAutoAudio();
     touchStart.current = null;
     setMissedCardIds((ids) => ids.includes(currentCard.cardId) ? ids : [...ids, currentCard.cardId]);
     setCards((queue) => [...queue, currentCard]);
@@ -126,17 +234,19 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     setRevealed(false);
     setSelectedChoiceId(null);
     setRecall('');
-  }, [currentCard, revealed]);
+  }, [cancelAutoAudio, currentCard, revealed]);
 
   const skipCurrent = useCallback(() => {
     if (!revealed || !currentCard) return;
+    setAutoAudio(false);
+    cancelAutoAudio();
     touchStart.current = null;
     setQuizSkippedCount((count) => count + 1);
     setIndex((value) => value + 1);
     setRevealed(false);
     setSelectedChoiceId(null);
     setRecall('');
-  }, [currentCard, revealed]);
+  }, [cancelAutoAudio, currentCard, revealed]);
 
   const selectChoice = useCallback((choiceId: string) => {
     if (!currentCard || !quizQuestion || selectedChoiceId !== null) return;
@@ -156,16 +266,18 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
 
   const setPracticeMode = (nextMode: PracticeMode) => {
     if (nextMode === mode) return;
+    setAutoAudio(false);
+    cancelAutoAudio();
     setMode(nextMode);
     setSelectedChoiceId(null);
     setRevealed(false);
     setRecall('');
     touchStart.current = null;
-    stopSpeaking();
   };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (document.querySelector('[role="dialog"]')) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
@@ -211,6 +323,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   }, [answerCurrent, currentCard, isQuizQuestion, quizQuestion, requeueCurrent, revealed, selectedChoice, selectedChoiceId, selectChoice, skipCurrent]);
 
   function restart() {
+    cancelAutoAudio();
     setQuizSeed((seed) => seed + 1);
     void load();
   }
@@ -223,6 +336,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
       return true;
     });
     if (missedCards.length === 0) return;
+    cancelAutoAudio();
     // A36: a focused cram round only changes the in-memory queue.
     setQuizSeed((seed) => seed + 1);
     setCards(missedCards);
@@ -267,6 +381,13 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
           {practiceSources.map((source) => <option key={source.id} value={source.id}>{source.title}（{source.count}）</option>)}
         </select>
         <button type="button" className={`btn btn-sm ${shuffle ? 'btn-primary' : 'btn-ghost'}`} aria-pressed={shuffle} onClick={() => setShuffle((value) => !value)}>乱序</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => { cancelAutoAudio(); setAutoAudio(false); setContrastOpen(true); }}>易混对比</button>
+        {mode === 'recall' && isSpeechSupported() ? (
+          <button type="button" className={`btn btn-sm practice-audio-toggle${autoAudio ? ' active' : ''}`} aria-pressed={autoAudio} onClick={() => {
+            if (autoAudio) { setAutoAudio(false); cancelAutoAudio(); }
+            else setAutoAudio(true);
+          }}>自动跟读 {autoAudio ? '开' : '关'}</button>
+        ) : null}
         <div className="practice-mode-toggle" aria-label="练习模式">
           <button type="button" aria-pressed={mode === 'recall'} className={mode === 'recall' ? 'active' : ''} onClick={() => setPracticeMode('recall')}>主动回忆</button>
           <button type="button" aria-pressed={mode === 'quiz'} className={mode === 'quiz' ? 'active' : ''} onClick={() => setPracticeMode('quiz')}>四选一速测</button>
@@ -274,6 +395,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
       </div>
 
       <div className="practice-scroll">
+        {autoAudioStatus ? <div className="practice-audio-status" role="status">{autoAudioStatus}</div> : null}
         {loading ? <Loading label="正在准备练习卡片…" /> : error ? (
           <EmptyState icon={AlertTriangle} title="练习卡片加载失败" copy={error}>
             <button type="button" className="btn btn-ghost" onClick={() => void load()}>重试</button>
@@ -417,6 +539,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
           </article>
         ) : null}
       </div>
+      <Suspense fallback={null}>{contrastOpen ? <ContrastModal open={contrastOpen} cards={quizPool} onClose={() => setContrastOpen(false)} /> : null}</Suspense>
     </div>
   );
 }

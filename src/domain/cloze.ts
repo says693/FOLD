@@ -1,9 +1,9 @@
 export type ClozeSegment =
   | { type: 'text'; value: string }
-  | { type: 'cloze'; index: number; answer: string; hint: string | null; raw: string };
+  | { type: 'cloze'; index: number; answer: string; hint: string | null | undefined; raw: string };
 
-function parseInner(inner: string, raw: string): ClozeSegment | null {
-  if (!inner) return null;
+function parseInner(inner: string, raw: string, allowEmpty = false): Extract<ClozeSegment, { type: 'cloze' }> | null {
+  if (!inner && !allowEmpty) return null;
   const firstSeparator = inner.indexOf('::');
   if (firstSeparator >= 0) {
     const marker = inner.slice(0, firstSeparator);
@@ -19,7 +19,7 @@ function parseInner(inner: string, raw: string): ClozeSegment | null {
         const hintSeparator = rest.indexOf('::');
         const answer = hintSeparator < 0 ? rest : rest.slice(0, hintSeparator);
         const hint = hintSeparator < 0 ? null : rest.slice(hintSeparator + 2);
-        return answer
+        return answer || allowEmpty
           ? { type: 'cloze', index, answer, hint: hint || null, raw }
           : null;
       }
@@ -37,16 +37,21 @@ export function parseClozeSegments(text: string): ClozeSegment[] {
     const open = text.indexOf('{{', cursor);
     if (open < 0) break;
     const close = text.indexOf('}}', open + 2);
-    if (close < 0) break;
-    const raw = text.slice(open, close + 2);
-    const cloze = parseInner(text.slice(open + 2, close), raw);
+    const end = close < 0 ? text.length : close + 2;
+    const raw = text.slice(open, end);
+    const cloze = parseInner(text.slice(open + 2, close < 0 ? end : close), raw, close < 0);
     if (!cloze) {
       cursor = close + 2;
       continue;
     }
+    if (close < 0) {
+      // An unfinished edit must never expose its answer or its unfinished hint.
+      cloze.answer = cloze.answer.split('::', 1)[0];
+      cloze.hint = undefined;
+    }
     if (open > textStart) segments.push({ type: 'text', value: text.slice(textStart, open) });
     segments.push(cloze);
-    cursor = close + 2;
+    cursor = end;
     textStart = cursor;
   }
 
@@ -71,15 +76,18 @@ export function stripClozeToPlainAnswer(text: string): string {
     .join('');
 }
 
+export function isSafeClozeHint(hint: string | undefined, answer: string): boolean {
+  const normalize = (value: string) => value.replace(/\s+/g, '').toLocaleLowerCase();
+  const normalizedHint = normalize(hint ?? '');
+  const normalizedAnswer = normalize(answer);
+  return Boolean(normalizedHint && normalizedAnswer && !normalizedHint.includes(normalizedAnswer));
+}
+
 export function renderClozeMaskText(text: string): string {
   return parseClozeSegments(text)
     .map((segment) => {
       if (segment.type === 'text') return segment.value;
-      const answerAppearsInHint = Boolean(
-        segment.hint && segment.answer
-        && segment.hint.toLocaleLowerCase().includes(segment.answer.toLocaleLowerCase()),
-      );
-      return segment.hint && !answerAppearsInHint
+      return isSafeClozeHint(segment.hint ?? undefined, segment.answer)
         ? `[ ____（${segment.hint}）]`
         : '[ ____ ]';
     })

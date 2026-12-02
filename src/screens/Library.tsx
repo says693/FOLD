@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   BookOpen,
@@ -11,9 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 
-import { ImportModal } from '@/components/ImportModal';
 import { Modal } from '@/components/Modal';
-import { StudyPackModal } from '@/components/StudyPackModal';
 import { EmptyState, Field, Spinner } from '@/components/ui';
 import type { SourceDetail, SourceSummary } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
@@ -26,6 +24,9 @@ import {
 import { appService } from '@/services/app-service';
 import { downloadText } from '@/services/files';
 import { useApp } from '@/store';
+
+const ImportModal = lazy(() => import('@/components/ImportModal').then((m) => ({ default: m.ImportModal })));
+const StudyPackModal = lazy(() => import('@/components/StudyPackModal').then((m) => ({ default: m.StudyPackModal })));
 
 export function LibraryScreen({ initialOpenImport = false }: { initialOpenImport?: boolean }) {
   const sources = useApp((state) => state.sources);
@@ -388,22 +389,30 @@ export function LibraryScreen({ initialOpenImport = false }: { initialOpenImport
         </div>
       </div>
 
-      <ImportModal
-        open={importOpen}
-        replaceSource={replaceSource}
-        onClose={() => setImportOpen(false)}
-        onImported={onImported}
-      />
+      {importOpen ? (
+        <Suspense fallback={null}>
+          <ImportModal
+            open={importOpen}
+            replaceSource={replaceSource}
+            onClose={() => setImportOpen(false)}
+            onImported={onImported}
+          />
+        </Suspense>
+      ) : null}
 
-      <StudyPackModal
-        open={studyPackOpen}
-        onClose={() => setStudyPackOpen(false)}
-        onImported={async (_result, nextAction) => {
-          await Promise.all([refreshLibrary(), refreshOverview(), markOnboarded()]);
-          setStudyPackOpen(false);
-          navigate(nextAction === 'practice' ? { name: 'practice', scope: { kind: 'all' } } : { name: 'cards' });
-        }}
-      />
+      {studyPackOpen ? (
+        <Suspense fallback={null}>
+          <StudyPackModal
+            open={studyPackOpen}
+            onClose={() => setStudyPackOpen(false)}
+            onImported={async (_result, nextAction) => {
+              await Promise.all([refreshLibrary(), refreshOverview(), markOnboarded()]);
+              setStudyPackOpen(false);
+              navigate(nextAction === 'practice' ? { name: 'practice', scope: { kind: 'all' } } : { name: 'cards' });
+            }}
+          />
+        </Suspense>
+      ) : null}
 
       <Modal
         open={revisionPickerOpen}

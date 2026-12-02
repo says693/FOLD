@@ -1408,10 +1408,17 @@ export class FoldRepository {
     };
   }
 
-  private buildCardSummary(state: FoldDatabaseState, card: CardRecord): CardSummary {
-    const concept = state.concepts.find((c) => c.id === card.conceptId);
+  private buildCardSummary(
+    state: FoldDatabaseState,
+    card: CardRecord,
+    lookup?: {
+      concepts: ReadonlyMap<string, ConceptRecord>;
+      revisions: ReadonlyMap<string, CardRevisionRecord>;
+    },
+  ): CardSummary {
+    const concept = lookup ? lookup.concepts.get(card.conceptId) : state.concepts.find((c) => c.id === card.conceptId);
     const rev = card.currentRevisionId
-      ? state.cardRevisions.find((r) => r.id === card.currentRevisionId)
+      ? lookup ? lookup.revisions.get(card.currentRevisionId) : state.cardRevisions.find((r) => r.id === card.currentRevisionId)
       : undefined;
     const chunk = rev?.evidenceChunkId
       ? state.chunks.find((c) => c.id === rev.evidenceChunkId)
@@ -1493,6 +1500,13 @@ export class FoldRepository {
       const autoAccepted = options.autoAccept === true;
       const mode = options.mode ?? 'self';
       const created: CardRecord[] = [];
+      const conceptsByName = new Map<string, ConceptRecord>();
+      for (const concept of state.concepts) {
+        const key = concept.name.trim();
+        if (concept.archivedAt === null && concept.sourceId === null && !conceptsByName.has(key)) {
+          conceptsByName.set(key, concept);
+        }
+      }
       for (const item of items) {
         const conceptName = item.conceptName.trim() || Array.from(item.question.trim()).slice(0, 48).join('');
         const validated = validateCardDraft({
@@ -1504,12 +1518,7 @@ export class FoldRepository {
           evidenceExcerpt: '',
           chunk: null,
         });
-        let concept = state.concepts.find(
-          (candidate) =>
-            candidate.archivedAt === null &&
-            candidate.name === validated.conceptName &&
-            candidate.sourceId === null,
-        );
+        let concept = conceptsByName.get(validated.conceptName);
         if (!concept) {
           concept = {
             id: makeId('con'),
@@ -1524,6 +1533,7 @@ export class FoldRepository {
             archivedAt: null,
           };
           state.concepts.push(concept);
+          conceptsByName.set(validated.conceptName, concept);
         }
         const cardId = makeId('crd');
         const revisionId = makeId('crv');
@@ -1559,10 +1569,14 @@ export class FoldRepository {
       }
       state.onboarded = true;
       state.study.onboarded = true;
+      const lookup = {
+        concepts: new Map(state.concepts.map((concept) => [concept.id, concept])),
+        revisions: new Map(state.cardRevisions.map((revision) => [revision.id, revision])),
+      };
       return {
         createdCount: created.length,
         autoAccepted,
-        cards: created.map((card) => this.buildCardSummary(state, card)),
+        cards: created.map((card) => this.buildCardSummary(state, card, lookup)),
       };
     });
   }
@@ -3754,14 +3768,24 @@ export class FoldRepository {
         : undefined;
       const sourceContent = sourceRevision?.content ?? '';
       const knownQuestions = new Set<string>();
+      const revisionsById = new Map(state.cardRevisions.map((revision) => [revision.id, revision]));
       for (const existingCard of state.cards) {
         if (existingCard.archivedAt !== null || existingCard.status === 'archived') continue;
-        const revision = state.cardRevisions.find((item) => item.id === existingCard.currentRevisionId);
+        const revision = existingCard.currentRevisionId ? revisionsById.get(existingCard.currentRevisionId) : undefined;
         if (revision) knownQuestions.add(normalizeWhitespace(revision.question).toLocaleLowerCase());
       }
       let createdCards = 0;
       let skippedDuplicates = 0;
       const now = this.nowIso();
+      const conceptKey = (name: string, sourceId: string | null) => JSON.stringify([sourceId, name.trim()]);
+      const conceptsByName = new Map<string, ConceptRecord>();
+      for (const concept of state.concepts) {
+        const key = conceptKey(concept.name, concept.sourceId);
+        if (concept.archivedAt === null && !conceptsByName.has(key)) conceptsByName.set(key, concept);
+      }
+      let maxOrdinal = state.chunks
+        .filter((chunk) => chunk.revisionId === linkedRevisionId)
+        .reduce((max, chunk) => Math.max(max, chunk.ordinal), 0);
       for (const { card: packCard, validated } of preparedCards) {
         const questionKey = normalizeWhitespace(validated.question).toLocaleLowerCase();
         if (knownQuestions.has(questionKey)) {
@@ -3779,16 +3803,14 @@ export class FoldRepository {
             const startUtf16 = sourceContent.indexOf(excerpt);
             const endUtf16 = startUtf16 + excerpt.length;
             const around = contextAround(sourceContent, startUtf16, endUtf16);
-            const maxOrdinal = state.chunks
-              .filter((chunk) => chunk.revisionId === linkedRevisionId)
-              .reduce((max, chunk) => Math.max(max, chunk.ordinal), 0);
+            maxOrdinal += 1;
             evidenceChunk = {
               id: makeId('chk'),
               sourceId: linkedSourceId,
               revisionId: linkedRevisionId,
-              ordinal: maxOrdinal + 1,
+              ordinal: maxOrdinal,
               heading: null,
-              locator: `学习包证据 ${maxOrdinal + 1}`,
+              locator: `学习包证据 ${maxOrdinal}`,
               quoteExact: excerpt,
               prefix: around.prefix,
               suffix: around.suffix,
@@ -3800,9 +3822,8 @@ export class FoldRepository {
           }
         }
 
-        let concept = state.concepts.find((item) =>
-          item.archivedAt === null && item.name === validated.conceptName
-          && item.sourceId === (evidenceChunk?.sourceId ?? null));
+        const key = conceptKey(validated.conceptName, evidenceChunk?.sourceId ?? null);
+        let concept = conceptsByName.get(key);
         if (!concept) {
           concept = {
             id: makeId('con'),
@@ -3817,6 +3838,7 @@ export class FoldRepository {
             archivedAt: null,
           };
           state.concepts.push(concept);
+          conceptsByName.set(key, concept);
         }
         const cardId = makeId('crd');
         const revisionId = makeId('crv');

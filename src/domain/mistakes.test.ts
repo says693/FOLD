@@ -152,4 +152,21 @@ describe('exportMistakeNotebookMarkdown', () => {
     expect(markdown).not.toContain('### 我的复盘');
     expect(markdown).not.toContain('### 原文依据');
   });
+
+  it.each(['sk-12345678abcdefgh', 'api_key=12345678abcdefgh', 'Bearer abcdefgh12345678'])(
+    'redacts credentials from notebook titles, cards, notes, errors, tags and evidence: %s', (secret) => {
+      const entries = buildMistakeEntries({
+        cards: [card('one', { mistakeNote: secret, tags: [secret] })],
+        concepts: [concept('one', { name: secret, lapses: 1 })],
+        revisions: [revision('one', { question: secret, answer: secret, evidenceExcerpt: secret })],
+        sources: [{ ...source, title: secret }], attempts: [],
+      });
+      entries[0].latestObservedErrors = [secret];
+      const before = structuredClone(entries);
+      const markdown = exportMistakeNotebookMarkdown(entries, secret);
+      expect(markdown).not.toContain(secret);
+      expect(markdown.match(/\[密钥已隐藏\]/g)).toHaveLength(9);
+      expect(entries).toEqual(before);
+    },
+  );
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Layers } from 'lucide-react';
 
 import { ClozeText } from '@/components/ClozeText';
@@ -24,24 +24,31 @@ export function DedupCardsModal({ open, onClose, onResolved }: DedupCardsModalPr
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const loadSeqRef = useRef(0);
 
   async function loadGroups() {
+    const reqId = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const cards = await appService.listCards();
+      if (reqId !== loadSeqRef.current) return;
       setGroups(findDuplicateCardGroups(cards));
     } catch (err) {
-      setError(normalizeError(err).message);
+      if (reqId === loadSeqRef.current) setError(normalizeError(err).message);
     } finally {
-      setLoading(false);
+      if (reqId === loadSeqRef.current) setLoading(false);
     }
   }
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      loadSeqRef.current += 1;
+      return;
+    }
     setKeepOverrides({});
     void loadGroups();
+    return () => { loadSeqRef.current += 1; };
   }, [open]);
 
   const allToArchiveIds = useMemo(

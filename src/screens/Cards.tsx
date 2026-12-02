@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   FileSearch,
@@ -11,10 +11,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { BatchCardImportModal } from '@/components/BatchCardImportModal';
-import { DedupCardsModal } from '@/components/DedupCardsModal';
 import { Modal } from '@/components/Modal';
-import { StudyPackModal } from '@/components/StudyPackModal';
 import { EmptyState, ErrorState, Field, Loading, Spinner } from '@/components/ui';
 import type { BulkCardAction, CardSummary, TagCount } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
@@ -22,6 +19,10 @@ import { originLabel, relativeDue, statusLabel } from '@/lib/format';
 import { appService } from '@/services/app-service';
 import { downloadText } from '@/services/files';
 import { useApp } from '@/store';
+
+const BatchCardImportModal = lazy(() => import('@/components/BatchCardImportModal').then((m) => ({ default: m.BatchCardImportModal })));
+const DedupCardsModal = lazy(() => import('@/components/DedupCardsModal').then((m) => ({ default: m.DedupCardsModal })));
+const StudyPackModal = lazy(() => import('@/components/StudyPackModal').then((m) => ({ default: m.StudyPackModal })));
 
 const FILTERS: { key: string; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -61,6 +62,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [answerSearch, setAnswerSearch] = useState<Record<string, string>>({});
+  const loadSeqRef = useRef(0);
 
   const [manualOpen, setManualOpen] = useState(false);
   const [manualBusy, setManualBusy] = useState(false);
@@ -118,6 +120,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   }, [initialStatus]);
 
   const load = useCallback(async () => {
+    const reqId = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -125,13 +128,14 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
         appService.listCards(filter === 'all' ? undefined : filter),
         appService.listTags(),
       ]);
+      if (reqId !== loadSeqRef.current) return;
       setCards(rows);
       setTags(tagRows);
       setSelectedIds((current) => current.filter((id) => rows.some((card) => card.id === id)));
     } catch (err) {
-      setError(normalizeError(err).message);
+      if (reqId === loadSeqRef.current) setError(normalizeError(err).message);
     } finally {
-      setLoading(false);
+      if (reqId === loadSeqRef.current) setLoading(false);
     }
   }, [filter]);
 
@@ -139,6 +143,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
     void load();
     void refreshOverview();
   }, [load, refreshOverview]);
+  useEffect(() => () => { loadSeqRef.current += 1; }, []);
 
   async function pause(card: CardSummary) {
     setBusyId(card.id);
@@ -541,29 +546,41 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
         </div>
       </Modal>
 
-      <BatchCardImportModal
-        open={batchOpen}
-        onClose={() => setBatchOpen(false)}
-        onImported={async () => {
-          await Promise.all([load(), refreshOverview(), markOnboarded()]);
-        }}
-      />
+      {batchOpen ? (
+        <Suspense fallback={null}>
+          <BatchCardImportModal
+            open={batchOpen}
+            onClose={() => setBatchOpen(false)}
+            onImported={async () => {
+              await Promise.all([load(), refreshOverview(), markOnboarded()]);
+            }}
+          />
+        </Suspense>
+      ) : null}
 
-      <StudyPackModal
-        open={studyPackOpen}
-        onClose={() => setStudyPackOpen(false)}
-        onImported={async (_result, nextAction) => {
-          await Promise.all([load(), refreshOverview(), markOnboarded()]);
-          setStudyPackOpen(false);
-          if (nextAction === 'practice') navigate({ name: 'practice', scope: { kind: 'all' } });
-        }}
-      />
+      {studyPackOpen ? (
+        <Suspense fallback={null}>
+          <StudyPackModal
+            open={studyPackOpen}
+            onClose={() => setStudyPackOpen(false)}
+            onImported={async (_result, nextAction) => {
+              await Promise.all([load(), refreshOverview(), markOnboarded()]);
+              setStudyPackOpen(false);
+              if (nextAction === 'practice') navigate({ name: 'practice', scope: { kind: 'all' } });
+            }}
+          />
+        </Suspense>
+      ) : null}
 
-      <DedupCardsModal
-        open={dedupOpen}
-        onClose={() => setDedupOpen(false)}
-        onResolved={async () => { await Promise.all([load(), refreshOverview()]); }}
-      />
+      {dedupOpen ? (
+        <Suspense fallback={null}>
+          <DedupCardsModal
+            open={dedupOpen}
+            onClose={() => setDedupOpen(false)}
+            onResolved={async () => { await Promise.all([load(), refreshOverview()]); }}
+          />
+        </Suspense>
+      ) : null}
 
       <Modal
         open={Boolean(pendingArchive)}

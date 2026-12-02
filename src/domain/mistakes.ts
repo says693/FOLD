@@ -1,5 +1,6 @@
 import { normalizeTags } from './batch-cards';
 import { stripClozeToPlainAnswer } from './cloze';
+import { redactSecretText } from './export';
 import type {
   AttemptRecord,
   CardRecord,
@@ -126,5 +127,5 @@ export function exportMistakeNotebookMarkdown(
       );
     }
   }
-  return `${lines.join('\n').trimEnd()}\n`;
+  return redactSecretText(`${lines.join('\n').trimEnd()}\n`);
 }

@@ -1,4 +1,5 @@
 import { normalizeTags } from './batch-cards';
+import { redactSecretText } from './export';
 import {
   DomainError,
   type StudyPackCard,
@@ -7,6 +8,7 @@ import {
 
 export const STUDY_PACK_FORMAT = 'fold-pack/1' as const;
 export const MAX_STUDY_PACK_CHARS = 2_000_000;
+export const MAX_STUDY_PACK_CARDS = 500;
 
 function objectValue(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -39,20 +41,27 @@ function cleanCard(value: unknown): StudyPackCard | null {
 export function serializeStudyPack(pack: Omit<StudyPackV1, 'format'>): string {
   const source = pack.source && typeof pack.source.title === 'string' && typeof pack.source.content === 'string'
     ? {
-        title: pack.source.title.trim(),
-        ...(pack.source.kind ? { kind: pack.source.kind } : {}),
-        content: pack.source.content,
+        title: redactSecretText(pack.source.title.trim()),
+        ...(pack.source.kind ? { kind: redactSecretText(pack.source.kind) } : {}),
+        content: redactSecretText(pack.source.content),
       }
     : undefined;
   const output: StudyPackV1 = {
     format: STUDY_PACK_FORMAT,
-    title: pack.title.trim(),
-    description: pack.description.trim(),
-    ...(pack.category ? { category: pack.category.trim() } : {}),
-    tags: normalizeTags(pack.tags),
-    ...(pack.exportedAt ? { exportedAt: pack.exportedAt } : {}),
+    title: redactSecretText(pack.title.trim()),
+    description: redactSecretText(pack.description.trim()),
+    ...(pack.category ? { category: redactSecretText(pack.category.trim()) } : {}),
+    tags: normalizeTags(pack.tags.map((tag) => redactSecretText(tag))),
+    ...(pack.exportedAt ? { exportedAt: redactSecretText(pack.exportedAt) } : {}),
     ...(source ? { source } : pack.source === null ? { source: null } : {}),
-    cards: pack.cards.map((card) => cleanCard(card)).filter((card): card is StudyPackCard => card !== null),
+    cards: pack.cards.map((card) => cleanCard(card)).filter((card): card is StudyPackCard => card !== null)
+      .map((card) => ({
+        conceptName: redactSecretText(card.conceptName),
+        question: redactSecretText(card.question),
+        answer: redactSecretText(card.answer),
+        ...(card.evidenceExcerpt ? { evidenceExcerpt: redactSecretText(card.evidenceExcerpt) } : {}),
+        ...(card.tags ? { tags: normalizeTags(card.tags.map((tag) => redactSecretText(tag))) } : {}),
+      })),
   };
   return JSON.stringify(output, null, 2);
 }
@@ -75,6 +84,9 @@ export function parseStudyPack(rawJson: string): StudyPackV1 {
   if (!title) throw new DomainError('study_pack_title', '学习包标题不能为空。');
   if (!Array.isArray(root.cards) || root.cards.length === 0) {
     throw new DomainError('study_pack_cards', '学习包至少需要一张卡片。');
+  }
+  if (root.cards.length > MAX_STUDY_PACK_CARDS) {
+    throw new DomainError('study_pack_too_many_cards', '学习包卡片数量超过 500 张上限。');
   }
   const cards = root.cards.map(cleanCard);
   if (cards.some((card) => card === null)) {

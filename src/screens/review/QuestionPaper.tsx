@@ -72,6 +72,7 @@ export function AnswerPanel({
         placeholder="用你自己的话回答。写不清楚也没关系，先留下真实的提取痕迹。"
         disabled={busy}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
             event.preventDefault();
             if (canSubmit) onSubmit();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { cleanStudyText, htmlToCleanMarkdown } from './text-cleaner';
+import { cleanStudyText, htmlToCleanMarkdown, MAX_CLEAN_INPUT_CHARS } from './text-cleaner';
 
 describe('htmlToCleanMarkdown', () => {
   it('removes executable or hidden blocks and converts common structure to Markdown', () => {
@@ -18,6 +18,30 @@ describe('htmlToCleanMarkdown', () => {
   it('wraps preformatted and inline code and decodes supported entities', () => {
     expect(htmlToCleanMarkdown('<pre><code>  x &lt; 2\n  return &#x1F600;</code></pre><p><code>a &quot;b&quot;</code> &#39;x&#39; &#65;</p>'))
       .toBe('```\n  x < 2\n  return 😀\n```\n\n`a "b"` \'x\' A');
+  });
+
+  it('keeps code conversion semantics for hidden blocks, comments and decoded tags', () => {
+    expect(htmlToCleanMarkdown('<pre><script>hidden</script>safe</pre>')).toBe('```\nsafe\n```');
+    expect(htmlToCleanMarkdown('<code><!-- hidden -->safe</code>')).toBe('`safe`');
+    expect(htmlToCleanMarkdown('<pre>&lt;tag&gt;value&lt;/tag&gt;</pre>')).toBe('```\nvalue\n```');
+    expect(htmlToCleanMarkdown('<code>&lt;tag&gt;value&lt;/tag&gt;</code>')).toBe('`value`');
+  });
+
+  it.each(['<'.repeat(80_000), '<script>'.repeat(10_000), '<pre>'.repeat(10_000), '<!-->'.repeat(10_000)])(
+    'processes repeated unmatched HTML delimiters in linear time (%#. input)', (input) => {
+      const started = performance.now();
+      const result = htmlToCleanMarkdown(input);
+      expect(performance.now() - started).toBeLessThan(200);
+      expect(typeof result).toBe('string');
+      if (input[1] === '<') expect(result).toBe(input);
+    },
+  );
+
+  it('caps HTML input before scanning and preserves complete Unicode characters at the boundary', () => {
+    const prefix = 'x'.repeat(MAX_CLEAN_INPUT_CHARS);
+    expect(htmlToCleanMarkdown(`${prefix}<p>discarded</p>`)).toBe(prefix);
+    expect(htmlToCleanMarkdown(`${'x'.repeat(MAX_CLEAN_INPUT_CHARS - 1)}😀discarded`))
+      .toBe('x'.repeat(MAX_CLEAN_INPUT_CHARS - 1));
   });
 });
 
@@ -57,5 +81,26 @@ describe('cleanStudyText', () => {
   it('keeps blank lines inside fenced code while normalizing the surrounding prose', () => {
     const result = cleanStudyText('```text\none\n\n\nfour\n```\n\n\nEnd');
     expect(result.cleaned).toBe('```text\none\n\n\nfour\n```\n\nEnd');
+  });
+
+  it.each(['['.repeat(80_000), `${'['.repeat(80_000)}]`, `[${'1'.repeat(80_000)} `])(
+    'processes unmatched citations and links in linear time (%#. input)', (input) => {
+      const started = performance.now();
+      expect(cleanStudyText(input).cleaned).toBe(input.trim());
+      expect(performance.now() - started).toBeLessThan(200);
+    },
+  );
+
+  it('preserves escaped link delimiters and images while removing only citations outside links', () => {
+    const result = cleanStudyText(String.raw`[1](https://example.test/a\)) ![2](image) [a\] [3](url) [4–6] [[7]]`);
+    expect(result.cleaned).toBe(String.raw`[1](https://example.test/a\)) ![2](image) [a\] [3](url) []`);
+    expect(result.stats.removedCitations).toBe(2);
+  });
+
+  it('caps study text before normalization and citation removal', () => {
+    const prefix = 'x'.repeat(MAX_CLEAN_INPUT_CHARS);
+    expect(cleanStudyText(`${prefix}[1]discarded`).cleaned).toBe(prefix);
+    expect(cleanStudyText(`${'x'.repeat(MAX_CLEAN_INPUT_CHARS - 1)}😀discarded`).cleaned)
+      .toBe('x'.repeat(MAX_CLEAN_INPUT_CHARS - 1));
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -19,7 +19,6 @@ import {
 
 import { BrandMark } from '@/components/BrandMark';
 import { DeepSeekGuide } from '@/components/DeepSeekGuide';
-import { StudyPackModal } from '@/components/StudyPackModal';
 import { Spinner } from '@/components/ui';
 import { CUSTOM_MATERIAL_LIMIT as CUSTOM_LIMIT } from '@/domain/study-catalog';
 import { cleanStudyText } from '@/domain/text-cleaner';
@@ -30,6 +29,8 @@ import { readTextFile } from '@/services/files';
 import { useApp } from '@/store';
 
 import '@/styles/guided-study.css';
+
+const StudyPackModal = lazy(() => import('@/components/StudyPackModal').then((m) => ({ default: m.StudyPackModal })));
 
 type Step = 'loading' | 'connect' | 'topic' | 'sources' | 'generate' | 'ready';
 
@@ -879,16 +880,20 @@ export function OnboardingScreen() {
           );
         }}
       />
-      <StudyPackModal
-        open={studyPackOpen}
-        onClose={() => setStudyPackOpen(false)}
-        onImported={async (_result, nextAction) => {
-          await markOnboarded();
-          await refreshAll();
-          setStudyPackOpen(false);
-          navigate(nextAction === 'practice' ? { name: 'practice', scope: { kind: 'all' } } : { name: 'cards' });
-        }}
-      />
+      {studyPackOpen ? (
+        <Suspense fallback={null}>
+          <StudyPackModal
+            open={studyPackOpen}
+            onClose={() => setStudyPackOpen(false)}
+            onImported={async (_result, nextAction) => {
+              await markOnboarded();
+              await refreshAll();
+              setStudyPackOpen(false);
+              navigate(nextAction === 'practice' ? { name: 'practice', scope: { kind: 'all' } } : { name: 'cards' });
+            }}
+          />
+        </Suspense>
+      ) : null}
     </main>
   );
 }

@@ -86,7 +86,7 @@ BYOK API Key 由独立 `CredentialStore` 管理，可选择 `sessionStorage` 或
 
 `src/components/BeginnerGuideCard.tsx` 展示导入、启用卡片、开始回忆三步指引；用户可收起，状态保存为 `localStorage` 的 `fold.beginnerGuideDismissed`，达到入门进度后也会自动隐藏。
 
-## Wave 1–4：复习、整理与导入能力
+## Wave 1–5：复习、整理、拆分与安全加固
 
 ### Wave 1：挖空、标签与学习包
 
@@ -112,6 +112,14 @@ BYOK API Key 由独立 `CredentialStore` 管理，可选择 `sessionStorage` 或
 
 `src/domain/dedup.ts` 按规范化题目和相似度构造重复卡片组；`src/components/DedupCardsModal.tsx` 展示分组、推荐保留项并允许手动更换，`src/screens/Cards.tsx` 提供查重入口。确认后通过 `bulkUpdateCards` 将冗余卡片归档；归档保留历史修订、排期和复习记录，仅将卡片移出活动队列。卡片库和自由刷题界面也补充了新手空状态操作指引。
 
+### Wave 5：代码拆分、安全加固与对比/里程碑能力
+
+`src/App.tsx` 将全部 13 个页面与命令面板/快捷键弹窗改为 `React.lazy` 按需加载，并由 `src/components/ChunkErrorBoundary.tsx` 捕获离线未缓存模块加载异常，提供本地数据无损提示与重试/刷新恢复；`Cards.tsx`、`Library.tsx`、`Onboarding.tsx` 与 `Practice.tsx` 按需挂载重型弹窗，配合 `vite.config.ts` 的跨平台 `manualChunks` 将主入口由 `464.15 kB` 压降至 `186.95 kB`（gzip `61.13 kB`）。
+
+针对 Waves 1–4 完成对抗审计并修复全部 9 项确认问题：`cloze.ts` / `ClozeText.tsx` 过滤含答案提示且对未闭合 `{{` 执行安全遮罩；`text-cleaner.ts` 限定 500,000 字符并将标签与引用清洗改为线性扫描；`study-pack.ts` 限定单包 500 张卡片并在 `storage.ts` 改为 Map O(N) 导入；`CommandPalette.tsx` 在 `review`、`practice`、`study` 视图均屏蔽卡片搜索结果；`Practice.tsx`、`Cards.tsx`、`DedupCardsModal.tsx` 增加异步请求序号防过期覆盖；`App.tsx`、`CommandPalette.tsx`、`QuestionPaper.tsx` 与 `Practice.tsx` 补齐 IME 组合态与弹窗热键隔离；`FocusTimerPill.tsx` 改用 `Date.now()` 截止时间消除后台节流漂移；学习包、错题本与周报导出统一接入 `redactSecretText` 密钥脱敏。
+
+`src/domain/milestones.ts` 计算 6 项只读学习里程碑并展示在 `InsightsCard.tsx`；`src/domain/contrast.ts` 筛出高混淆风险卡片对并由懒加载的 `src/components/ContrastModal.tsx` 提供答前盲测并排对比；`Practice.tsx` 在支持 Web Speech API 的主动回忆模式下提供免手「自动跟读」，全程遵守 A13 与 A36 不变量。
+
 ## 模型请求与学习不变量
 
 `src/services/llm.ts` 使用浏览器 `fetch` 接入 DeepSeek、OpenAI、OpenRouter、Ollama 和自定义 OpenAI 兼容端点，统一处理 SSE、JSON 响应、结构与逐字引文校验、取消和过期响应。目标端点必须允许当前源的 CORS。
@@ -135,11 +143,11 @@ Service Worker 严格只处理同源 `GET` 请求，跳过所有 `POST` 和跨�
 
 | 检查 | 命令 | 当前范围 |
 | --- | --- | --- |
-| 单元测试 | `npm test` → `vitest run` | 22 个文件、169 项测试（Wave 4 落地后的基线） |
+| 单元测试 | `npm test` → `vitest run` | 24 个文件、212 项测试（Wave 5 落地后的基线） |
 | 类型检查 | `npm run typecheck` → `tsc --noEmit --pretty false` | `strict`、`noUnusedLocals`、`noUnusedParameters` |
 | 生产构建 | `npm run build` → `tsc --noEmit && vite build` | 生成 `dist/` |
 | E2E | `npm run test:e2e` → `playwright test` | Phase C 提交 `7eccc26` 的完整 Tier 1–5 基线：146 项（140 项 Tier 1–4 + 6 项 Tier 5） |
 
 E2E 运行前先构建。`playwright.config.ts` 使用 `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` 服务生产 `dist/`，默认使用 Chrome，可通过 `PW_CHANNEL` 指定通道。
 
-Wave 1–4 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后统一执行全量 E2E 回归。上述 146 项是 Phase C（提交 `7eccc26`）记录的完整验证基线，不代表 Wave 1–4 已完成全量 E2E 回归。Tier 1–4 覆盖核心流程、边界、跨功能与完整旅程；`e2e/tier5-mainstream-beginner.spec.ts` 的六项覆盖免密钥课程、批量导入与搜索、阅读拆卡与草稿启用、洞察与指引收起、自由刷题只读隔离，以及 Manifest 和手机/桌面布局。自动化环境不注册 Service Worker，Manifest 检查不代表离线缓存生命周期验收。
+Wave 1–5 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后统一执行全量 E2E 回归。上述 146 项是 Phase C（提交 `7eccc26`）记录的完整验证基线，不代表 Wave 1–5 已完成全量 E2E 回归。Tier 1–4 覆盖核心流程、边界、跨功能与完整旅程；`e2e/tier5-mainstream-beginner.spec.ts` 的六项覆盖免密钥课程、批量导入与搜索、阅读拆卡与草稿启用、洞察与指引收起、自由刷题只读隔离，以及 Manifest 和手机/桌面布局。自动化环境不注册 Service Worker，Manifest 检查不代表离线缓存生命周期验收。

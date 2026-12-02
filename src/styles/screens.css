@@ -2996,6 +2996,254 @@
   }
 }
 
+/* Study milestones, contrast review, and hands-free practice. */
+.milestones-strip,
+.contrast-card {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg-raised));
+  color: var(--text);
+}
+
+.milestones-strip {
+  margin-top: 16px;
+  padding: 14px;
+}
+
+.milestones-head {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.milestone-next-hint {
+  margin: 5px 0 12px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.milestone-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+
+.milestone-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-sunken);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.milestone-pill strong {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.milestone-pill span {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.milestone-pill.unlocked {
+  border-color: color-mix(in srgb, var(--jade) 48%, var(--line));
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+
+.contrast-modal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 0;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.contrast-pair-count {
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.contrast-keywords {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.contrast-pair-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.contrast-card {
+  position: relative;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+
+.contrast-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 0 0 12px;
+  flex-wrap: wrap;
+}
+
+.contrast-card-meta strong {
+  font-size: 13px;
+}
+
+.contrast-card .practice-question {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.contrast-card-label {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.contrast-answer-box {
+  min-width: 0;
+  margin-top: 12px;
+  padding: 11px;
+  border: 1px solid color-mix(in srgb, var(--jade) 36%, var(--line));
+  border-radius: 7px;
+  background: var(--jade-soft);
+  overflow-wrap: anywhere;
+}
+
+.contrast-answer-box p {
+  margin: 7px 0 0;
+  font-size: 12px;
+}
+
+.contrast-answer-box blockquote {
+  margin: 9px 0 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.contrast-reveal-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.practice-audio-toggle.active {
+  border-color: color-mix(in srgb, var(--jade) 58%, var(--line));
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+
+.practice-audio-status {
+  position: sticky;
+  z-index: 2;
+  top: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 10px;
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.milestones-strip,
+.contrast-modal-bar,
+.contrast-keywords,
+.contrast-pair-grid,
+.contrast-card,
+.contrast-answer-box,
+.practice-audio-toggle,
+.practice-audio-status {
+  box-sizing: border-box;
+}
+
+@media (max-width: 720px) {
+  .contrast-pair-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contrast-modal-bar {
+    justify-content: flex-start;
+  }
+
+  .milestone-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 380px) {
+  .milestones-strip,
+  .contrast-card {
+    padding: 11px;
+  }
+
+  .milestone-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contrast-modal-bar {
+    gap: 6px;
+  }
+
+  .contrast-modal-bar .btn {
+    min-width: 0;
+    padding-inline: 8px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .contrast-pair-grid {
+    gap: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .milestone-pill,
+  .contrast-card,
+  .practice-audio-toggle,
+  .practice-audio-status {
+    transition-duration: 1ms;
+    animation-duration: 1ms;
+    scroll-behavior: auto;
+  }
+}
+
 /* Wave 4-B: quiz and duplicate review */
 .practice-mode-toggle {
   display: inline-flex;

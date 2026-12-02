@@ -57,7 +57,8 @@ function commandItems(
       run: () => navigate({ name: 'reader', sourceId: source.id }),
     }));
 
-  const cardItems: CommandItem[] = view.name === 'review' ? [] : cards.map((card) => {
+  const hideCards = view.name === 'review' || view.name === 'practice' || view.name === 'study';
+  const cardItems: CommandItem[] = hideCards ? [] : cards.map((card) => {
     const question = searchableQuestion(card.question);
     return {
       id: `card:${card.id}`,
@@ -127,6 +128,7 @@ export function CommandPalette({ open, onClose, onOpenShortcuts }: CommandPalett
         aria-modal="true"
         aria-label="全局命令与搜索"
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === 'ArrowDown') {
             event.preventDefault();
             setActiveIndex((index) => results.length ? (index + 1) % results.length : 0);
@@ -150,6 +152,9 @@ export function CommandPalette({ open, onClose, onOpenShortcuts }: CommandPalett
             aria-label="搜索命令、书架资料和卡片"
             placeholder="搜索命令、资料或卡片…"
             onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) event.stopPropagation();
+            }}
           />
           <kbd className="cmd-kbd">Esc</kbd>
         </div>
