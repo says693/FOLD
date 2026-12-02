@@ -1,9 +1,15 @@
 import { Clock, CornerDownRight, Timer } from 'lucide-react';
+import { ClozeText } from '@/components/ClozeText';
 import { Spinner } from '@/components/ui';
+import { hasCloze } from '@/domain/cloze';
 import type { AttemptView } from '@/domain/types';
 import { formatDuration, originLabel } from '@/lib/format';
 
-export function QuestionPaper({ attempt, isSelf }: { attempt: AttemptView; isSelf: boolean }) {
+export function QuestionPaper({ attempt, isSelf, revealed = false }: {
+  attempt: AttemptView;
+  isSelf: boolean;
+  revealed?: boolean;
+}) {
   return (
     <div className="question-paper paper-card">
       <div className="question-top">
@@ -13,7 +19,11 @@ export function QuestionPaper({ attempt, isSelf }: { attempt: AttemptView; isSel
         {isSelf ? <span className="chip chip-jade">自评 · 不调用模型</span> : null}
         {attempt.hintUsed ? <span className="chip chip-amber">用过提示</span> : null}
       </div>
-      <div className="question-text">{attempt.card.question}</div>
+      <div className="question-text">
+        {hasCloze(attempt.card.question)
+          ? <ClozeText text={attempt.card.question} revealed={Boolean(revealed)} />
+          : attempt.card.question}
+      </div>
       <div className="question-hint">
         {isSelf
           ? '先独立想起。提交后对照原卡内容，由你决定评级。'

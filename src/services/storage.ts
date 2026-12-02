@@ -8,7 +8,7 @@ import {
   validateCardDraft,
   validateOriginAndEvidence,
 } from '../domain/cards';
-import { extractCardsFromMarkdownSource } from '../domain/batch-cards';
+import { extractCardsFromMarkdownSource, normalizeTags } from '../domain/batch-cards';
 import {
   EXPORT_FORMAT,
   serializeAnkiTsv,
@@ -39,10 +39,12 @@ import {
   charCount,
   contextAround,
   locateQuote,
+  normalizeWhitespace,
   sha256Hex,
   splitSourceBlocks,
   truncateChars,
 } from '../domain/source';
+import { parseStudyPack, serializeStudyPack } from '../domain/study-pack';
 import {
   DomainError,
   type AttemptRecord,
@@ -51,6 +53,8 @@ import {
   type BooleanResult,
   type BatchImportResult,
   type BatchParsedCard,
+  type BulkCardAction,
+  type BulkCardActionResult,
   type CardDetail,
   type CardDraftInput,
   type CardMode,
@@ -103,8 +107,11 @@ import {
   type SourceRecord,
   type SourceRevisionRecord,
   type SourceSummary,
+  type StudyPackImportResult,
+  type StudyPackV1,
   type StudySettings,
   type StudySettingsInput,
+  type TagCount,
   type Task,
   type TaskOutcome,
 } from '../domain/types';
@@ -495,6 +502,7 @@ export class FoldRepository {
     if (this.cached) return this.cached;
     const stored = await this.driver.read();
     if (stored) {
+      for (const card of stored.cards) card.tags = normalizeTags(card.tags);
       this.cached = stored;
       return stored;
     }
@@ -1427,6 +1435,7 @@ export class FoldRepository {
       pausedReason: card.pausedReason,
       reps: concept?.reps ?? 0,
       lapses: concept?.lapses ?? 0,
+      tags: normalizeTags(card.tags),
     };
   }
 
@@ -1448,6 +1457,7 @@ export class FoldRepository {
       concept: this.buildConceptView(concept),
       revisions,
       evidence: evidenceChunk ? this.buildChunkView(state, evidenceChunk) : null,
+      tags: normalizeTags(card.tags),
     };
   }
 
@@ -1465,7 +1475,7 @@ export class FoldRepository {
 
   async batchCreateCards(
     items: BatchParsedCard[],
-    options: { autoAccept?: boolean; mode?: CardMode } = {},
+    options: { autoAccept?: boolean; mode?: CardMode; defaultTags?: string[] } = {},
   ): Promise<BatchImportResult> {
     return this.mutate((state) => {
       if (items.length === 0) {
@@ -1518,6 +1528,7 @@ export class FoldRepository {
           mode,
           currentRevisionId: revisionId,
           pausedReason: null,
+          tags: normalizeTags([...(item.tags ?? []), ...(options.defaultTags ?? [])]),
           createdAt: now,
           updatedAt: now,
           archivedAt: null,
@@ -1663,6 +1674,7 @@ export class FoldRepository {
           mode: 'self',
           currentRevisionId: cardRevisionId,
           pausedReason: null,
+          tags: [],
           createdAt: now,
           updatedAt: now,
           archivedAt: null,
@@ -1714,6 +1726,9 @@ export class FoldRepository {
         const sourceId = chunk?.sourceId ?? concept.sourceId;
         const source = sourceId ? state.sources.find((item) => item.id === sourceId) : undefined;
         if (scope.kind === 'source' && sourceId !== (scope.sourceId ?? null)) return [];
+        const tags = normalizeTags(card.tags);
+        const scopeTag = normalizeTags(scope.tag ? [scope.tag] : [])[0];
+        if (scope.kind === 'tag' && (!scopeTag || !tags.includes(scopeTag))) return [];
         return [{
           cardId: card.id,
           conceptId: concept.id,
@@ -1726,6 +1741,7 @@ export class FoldRepository {
           lapses: concept.lapses,
           state: concept.state,
           dueOn: concept.dueOn,
+          tags,
         }];
       });
       if (scope.shuffle) {
@@ -1801,6 +1817,7 @@ export class FoldRepository {
         mode: validated.mode,
         currentRevisionId: revId,
         pausedReason: null,
+        tags: normalizeTags(input.tags),
         createdAt: now,
         updatedAt: now,
         archivedAt: null,
@@ -2009,6 +2026,90 @@ export class FoldRepository {
     });
   }
 
+  async listTags(): Promise<TagCount[]> {
+    return this.readOnly((state) => {
+      const counts = new Map<string, number>();
+      for (const card of state.cards) {
+        if (card.archivedAt !== null || card.status === 'archived') continue;
+        for (const tag of normalizeTags(card.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+      return Array.from(counts, ([tag, count]) => ({ tag, count }))
+        .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'));
+    });
+  }
+
+  async updateCardTags(cardId: string, tags: string[]): Promise<CardDetail> {
+    return this.mutate((state) => {
+      const card = state.cards.find((item) => item.id === cardId);
+      if (!card) throw new DomainError('card_not_found', '找不到这张卡片。');
+      card.tags = normalizeTags(tags);
+      card.updatedAt = this.nowIso();
+      return this.buildCardDetail(state, card);
+    });
+  }
+
+  async bulkUpdateCards(
+    cardIds: string[],
+    action: BulkCardAction,
+    payload?: { tag?: string },
+  ): Promise<BulkCardActionResult> {
+    return this.mutate((state) => {
+      const ids = Array.from(new Set(cardIds));
+      const now = this.nowIso();
+      const tag = normalizeTags(payload?.tag ? [payload.tag] : [])[0];
+      let affectedCount = 0;
+      let skippedCount = 0;
+      for (const id of ids) {
+        const card = state.cards.find((item) => item.id === id);
+        if (!card || card.archivedAt !== null || card.status === 'archived') {
+          skippedCount += 1;
+          continue;
+        }
+        let changed = false;
+        if (action === 'accept' && card.status === 'draft' && card.currentRevisionId) {
+          const revision = state.cardRevisions.find((item) => item.id === card.currentRevisionId);
+          const chunk = revision?.evidenceChunkId
+            ? state.chunks.find((item) => item.id === revision.evidenceChunkId)
+            : undefined;
+          const source = chunk ? state.sources.find((item) => item.id === chunk.sourceId) : undefined;
+          if (!source || source.archivedAt === null) {
+            card.status = 'active';
+            card.pausedReason = null;
+            changed = true;
+          }
+        } else if (action === 'pause' && (card.status === 'active' || card.status === 'draft')) {
+          card.status = 'paused';
+          card.pausedReason = '手动批量暂停';
+          changed = true;
+        } else if (action === 'resume' && card.status === 'paused') {
+          if (!card.pausedReason?.includes('修订') && !card.pausedReason?.includes('来源')) {
+            card.status = 'active';
+            card.pausedReason = null;
+            changed = true;
+          }
+        } else if (action === 'archive') {
+          card.status = 'archived';
+          card.archivedAt = now;
+          changed = true;
+        } else if (action === 'addTag' && tag) {
+          const current = normalizeTags(card.tags);
+          const next = normalizeTags([...current, tag]);
+          if (next.length !== current.length || next.some((value, index) => value !== current[index])) {
+            card.tags = next;
+            changed = true;
+          }
+        }
+        if (changed) {
+          card.updatedAt = now;
+          affectedCount += 1;
+        } else {
+          skippedCount += 1;
+        }
+      }
+      return { affectedCount, skippedCount };
+    });
+  }
+
   // ---------------- Guided Study (Unified on Source + Concept + Card + Attempt) ----------------
 
   async createGuidedLesson(params: {
@@ -2136,6 +2237,7 @@ export class FoldRepository {
           mode: 'self',
           currentRevisionId: cardRevId,
           pausedReason: null,
+          tags: [],
           guidedMeta: {
             lessonId,
             position,
@@ -3506,6 +3608,228 @@ export class FoldRepository {
   }
 
   // ---------------- Export & Schema-Validated Import ----------------
+
+  async exportStudyPack(options: {
+    title: string;
+    description?: string;
+    sourceId?: string | null;
+    cardIds?: string[];
+  }): Promise<{ filename: string; content: string; cardCount: number }> {
+    return this.readOnly((state) => {
+      const selectedIds = options.cardIds ? new Set(options.cardIds) : null;
+      const selectedCards = state.cards.filter((card) =>
+        card.archivedAt === null && card.status !== 'archived' && (!selectedIds || selectedIds.has(card.id)));
+      if (selectedCards.length === 0) {
+        throw new DomainError('study_pack_cards', '没有可导出的卡片。');
+      }
+      let source: StudyPackV1['source'];
+      if (options.sourceId) {
+        const sourceRecord = state.sources.find((item) => item.id === options.sourceId);
+        if (!sourceRecord) throw new DomainError('source_not_found', '找不到学习包关联的资料。');
+        const revision = state.sourceRevisions
+          .filter((item) => item.sourceId === sourceRecord.id)
+          .sort((a, b) => b.revisionNo - a.revisionNo)[0];
+        if (revision) source = { title: sourceRecord.title, kind: sourceRecord.kind, content: revision.content };
+      }
+      const cards = selectedCards.flatMap((card) => {
+        const revision = state.cardRevisions.find((item) => item.id === card.currentRevisionId);
+        if (!revision) return [];
+        const concept = state.concepts.find((item) => item.id === card.conceptId);
+        const tags = normalizeTags(card.tags);
+        return [{
+          conceptName: concept?.name ?? '未命名概念',
+          question: revision.question,
+          answer: revision.answer,
+          ...(revision.evidenceExcerpt ? { evidenceExcerpt: revision.evidenceExcerpt } : {}),
+          ...(tags.length ? { tags } : {}),
+        }];
+      });
+      const title = options.title.trim();
+      if (!title) throw new DomainError('study_pack_title', '学习包标题不能为空。');
+      const content = serializeStudyPack({
+        title,
+        description: options.description ?? '',
+        tags: normalizeTags(cards.flatMap((card) => card.tags ?? [])),
+        exportedAt: this.nowIso(),
+        ...(source !== undefined ? { source } : {}),
+        cards,
+      });
+      const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, '-').slice(0, 60) || 'study-pack';
+      return { filename: `${safeTitle}.foldpack.json`, content, cardCount: cards.length };
+    });
+  }
+
+  async importStudyPack(
+    pack: StudyPackV1,
+    options: { autoAccept?: boolean } = {},
+  ): Promise<StudyPackImportResult> {
+    const cleanPack = parseStudyPack(JSON.stringify(pack));
+    const preparedCards = cleanPack.cards.map((card) => ({
+      card,
+      validated: validateCardDraft({
+        conceptName: card.conceptName,
+        question: card.question,
+        answer: card.answer,
+        mode: 'self',
+        exerciseOrigin: 'unspecified',
+        evidenceExcerpt: '',
+        chunk: null,
+      }),
+    }));
+    let linkedSourceId: string | null = null;
+    let linkedRevisionId: string | null = null;
+    if (cleanPack.source) {
+      const contentHash = sha256Hex(cleanPack.source.content);
+      const existing = await this.readOnly((state) => {
+        const revision = state.sourceRevisions.find((item) =>
+          item.contentHash === contentHash && item.content === cleanPack.source?.content);
+        const source = revision ? state.sources.find((item) => item.id === revision.sourceId) : undefined;
+        return revision && source ? { sourceId: source.id, revisionId: revision.id } : null;
+      });
+      if (existing) {
+        linkedSourceId = existing.sourceId;
+        linkedRevisionId = existing.revisionId;
+        await this.mutate((state) => {
+          const source = state.sources.find((item) => item.id === existing.sourceId);
+          if (source) {
+            source.archivedAt = null;
+            source.lastReadAt = this.nowIso();
+          }
+        });
+      } else {
+        const detail = await this.importSource({
+          title: cleanPack.source.title,
+          kind: cleanPack.source.kind ?? 'md',
+          text: cleanPack.source.content,
+          origin: 'import',
+          note: `由学习包「${cleanPack.title}」导入`,
+        });
+        linkedSourceId = detail.source.id;
+        linkedRevisionId = detail.revision.id;
+      }
+    }
+
+    const autoAccept = options.autoAccept !== false;
+    const tags = normalizeTags([
+      ...cleanPack.tags,
+      ...cleanPack.cards.flatMap((card) => card.tags ?? []),
+    ]);
+    const result = await this.mutate((state) => {
+      const sourceRevision = linkedRevisionId
+        ? state.sourceRevisions.find((item) => item.id === linkedRevisionId)
+        : undefined;
+      const sourceContent = sourceRevision?.content ?? '';
+      const knownQuestions = new Set<string>();
+      for (const existingCard of state.cards) {
+        if (existingCard.archivedAt !== null || existingCard.status === 'archived') continue;
+        const revision = state.cardRevisions.find((item) => item.id === existingCard.currentRevisionId);
+        if (revision) knownQuestions.add(normalizeWhitespace(revision.question).toLocaleLowerCase());
+      }
+      let createdCards = 0;
+      let skippedDuplicates = 0;
+      const now = this.nowIso();
+      for (const { card: packCard, validated } of preparedCards) {
+        const questionKey = normalizeWhitespace(validated.question).toLocaleLowerCase();
+        if (knownQuestions.has(questionKey)) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        knownQuestions.add(questionKey);
+
+        let evidenceChunk: ChunkRecord | undefined;
+        const excerpt = packCard.evidenceExcerpt?.trim() ?? '';
+        if (linkedSourceId && linkedRevisionId && excerpt && sourceContent.includes(excerpt)) {
+          evidenceChunk = state.chunks.find((chunk) =>
+            chunk.revisionId === linkedRevisionId && chunk.quoteExact.includes(excerpt));
+          if (!evidenceChunk) {
+            const startUtf16 = sourceContent.indexOf(excerpt);
+            const endUtf16 = startUtf16 + excerpt.length;
+            const around = contextAround(sourceContent, startUtf16, endUtf16);
+            const maxOrdinal = state.chunks
+              .filter((chunk) => chunk.revisionId === linkedRevisionId)
+              .reduce((max, chunk) => Math.max(max, chunk.ordinal), 0);
+            evidenceChunk = {
+              id: makeId('chk'),
+              sourceId: linkedSourceId,
+              revisionId: linkedRevisionId,
+              ordinal: maxOrdinal + 1,
+              heading: null,
+              locator: `学习包证据 ${maxOrdinal + 1}`,
+              quoteExact: excerpt,
+              prefix: around.prefix,
+              suffix: around.suffix,
+              startUtf16,
+              endUtf16,
+              createdAt: now,
+            };
+            state.chunks.push(evidenceChunk);
+          }
+        }
+
+        let concept = state.concepts.find((item) =>
+          item.archivedAt === null && item.name === validated.conceptName
+          && item.sourceId === (evidenceChunk?.sourceId ?? null));
+        if (!concept) {
+          concept = {
+            id: makeId('con'),
+            sourceId: evidenceChunk?.sourceId ?? null,
+            chunkId: evidenceChunk?.id ?? null,
+            name: validated.conceptName,
+            origin: 'study_pack',
+            ...defaultScheduleState(),
+            lastReviewedAt: null,
+            scheduler: SCHEDULER_ID,
+            createdAt: now,
+            archivedAt: null,
+          };
+          state.concepts.push(concept);
+        }
+        const cardId = makeId('crd');
+        const revisionId = makeId('crv');
+        const cardRecord: CardRecord = {
+          id: cardId,
+          conceptId: concept.id,
+          sessionId: null,
+          kind: 'recall',
+          status: autoAccept ? 'active' : 'draft',
+          mode: 'self',
+          currentRevisionId: revisionId,
+          pausedReason: null,
+          tags: normalizeTags([...tags, ...(packCard.tags ?? [])]),
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+        };
+        const revision: CardRevisionRecord = {
+          id: revisionId,
+          cardId,
+          revisionNo: 1,
+          question: validated.question,
+          answer: validated.answer,
+          evidenceChunkId: evidenceChunk?.id ?? null,
+          evidenceExcerpt: evidenceChunk ? excerpt : '',
+          exerciseOrigin: 'unspecified',
+          originNote: `学习包导入：${cleanPack.title}`,
+          createdAt: now,
+        };
+        state.cards.push(cardRecord);
+        state.cardRevisions.push(revision);
+        createdCards += 1;
+      }
+      if (createdCards > 0) {
+        state.onboarded = true;
+        state.study.onboarded = true;
+      }
+      return { createdCards, skippedDuplicates };
+    });
+    return {
+      packTitle: cleanPack.title,
+      sourceId: linkedSourceId,
+      createdCards: result.createdCards,
+      skippedDuplicates: result.skippedDuplicates,
+      tags,
+    };
+  }
 
   async exportJsonSnapshot(): Promise<{
     snapshot: FoldExportSnapshot;

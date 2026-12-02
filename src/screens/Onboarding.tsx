@@ -19,6 +19,7 @@ import {
 
 import { BrandMark } from '@/components/BrandMark';
 import { DeepSeekGuide } from '@/components/DeepSeekGuide';
+import { StudyPackModal } from '@/components/StudyPackModal';
 import { Spinner } from '@/components/ui';
 import { CUSTOM_MATERIAL_LIMIT as CUSTOM_LIMIT } from '@/domain/study-catalog';
 import type { GuidedRun, GuidedSource } from '@/domain/types';
@@ -116,6 +117,7 @@ export function OnboardingScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<NormalizedError | null>(null);
   const [retryGeneration, setRetryGeneration] = useState(false);
+  const [studyPackOpen, setStudyPackOpen] = useState(false);
 
   const request = useRef(false);
   const title = useRef<HTMLHeadingElement>(null);
@@ -490,6 +492,9 @@ export function OnboardingScreen() {
                   <KeyRound size={15} aria-hidden="true" />
                   获取 DeepSeek API Key
                 </button>
+                <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setStudyPackOpen(true)}>
+                  浏览精选学习包（免配置）
+                </button>
                 {connected ? (
                   <button
                     className="btn btn-ghost"
@@ -860,6 +865,16 @@ export function OnboardingScreen() {
           window.requestAnimationFrame(() =>
             (keyInput.current ?? connectButton.current)?.focus(),
           );
+        }}
+      />
+      <StudyPackModal
+        open={studyPackOpen}
+        onClose={() => setStudyPackOpen(false)}
+        onImported={async (_result, nextAction) => {
+          await markOnboarded();
+          await refreshAll();
+          setStudyPackOpen(false);
+          navigate(nextAction === 'practice' ? { name: 'practice', scope: { kind: 'all' } } : { name: 'cards' });
         }}
       />
     </main>

@@ -13,6 +13,7 @@ import {
 
 import { ImportModal } from '@/components/ImportModal';
 import { Modal } from '@/components/Modal';
+import { StudyPackModal } from '@/components/StudyPackModal';
 import { EmptyState, Field, Spinner } from '@/components/ui';
 import type { SourceDetail, SourceSummary } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
@@ -23,6 +24,7 @@ import {
   trustLabel,
 } from '@/lib/format';
 import { appService } from '@/services/app-service';
+import { downloadText } from '@/services/files';
 import { useApp } from '@/store';
 
 export function LibraryScreen({ initialOpenImport = false }: { initialOpenImport?: boolean }) {
@@ -45,6 +47,7 @@ export function LibraryScreen({ initialOpenImport = false }: { initialOpenImport
   const [externalText, setExternalText] = useState('');
   const [externalNote, setExternalNote] = useState('');
   const [externalBusy, setExternalBusy] = useState(false);
+  const [studyPackOpen, setStudyPackOpen] = useState(false);
 
   useEffect(() => {
     void refreshLibrary();
@@ -133,6 +136,20 @@ export function LibraryScreen({ initialOpenImport = false }: { initialOpenImport
     }
   }
 
+  async function exportSource(source: SourceSummary) {
+    try {
+      const result = await appService.exportStudyPack({ title: source.title, sourceId: source.id });
+      if (result.cardCount === 0) {
+        toast('info', '该来源下还没有可导出的非归档卡片');
+        return;
+      }
+      downloadText(result.filename, result.content, 'application/json;charset=utf-8');
+      toast('success', '学习包已导出', `共 ${result.cardCount} 张卡片。`);
+    } catch (error) {
+      toast('error', '导出失败', normalizeError(error).message);
+    }
+  }
+
   return (
     <div className="library-screen">
       <div className="library-head">
@@ -156,6 +173,7 @@ export function LibraryScreen({ initialOpenImport = false }: { initialOpenImport
                 <Quote size={13} aria-hidden="true" />
                 外部片段
               </button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setStudyPackOpen(true)}>精选学习包</button>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
@@ -298,6 +316,14 @@ export function LibraryScreen({ initialOpenImport = false }: { initialOpenImport
                         </button>
                         <button
                           type="button"
+                          className="btn btn-sm btn-ghost"
+                          title="导出学习包"
+                          onClick={() => void exportSource(source)}
+                        >
+                          导出学习包
+                        </button>
+                        <button
+                          type="button"
                           className="icon-btn close"
                           title="从书架移除"
                           aria-label="从书架移除"
@@ -367,6 +393,16 @@ export function LibraryScreen({ initialOpenImport = false }: { initialOpenImport
         replaceSource={replaceSource}
         onClose={() => setImportOpen(false)}
         onImported={onImported}
+      />
+
+      <StudyPackModal
+        open={studyPackOpen}
+        onClose={() => setStudyPackOpen(false)}
+        onImported={async (_result, nextAction) => {
+          await Promise.all([refreshLibrary(), refreshOverview(), markOnboarded()]);
+          setStudyPackOpen(false);
+          navigate(nextAction === 'practice' ? { name: 'practice', scope: { kind: 'all' } } : { name: 'cards' });
+        }}
       />
 
       <Modal

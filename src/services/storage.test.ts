@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseGradeResult } from '../domain/cards';
 import { findCatalogSources } from '../domain/study-catalog';
 import { simulateGuidedLesson } from './llm';
+import { parseStudyPack } from '../domain/study-pack';
 import { resetDemoWorkspace, seedDemoWorkspace } from './seed';
 import {
   FoldRepository,
@@ -129,6 +130,108 @@ describe('source imports', () => {
     expect(repeated.revision).toEqual(original.revision);
     expect(repeated.revisions).toEqual(original.revisions);
     expect(repeated.chunks).toEqual(original.chunks);
+  });
+});
+
+describe('card tags and bulk metadata operations', () => {
+  it('normalizes tags on create/read, filters practice by tag, and preserves schedules on metadata/status updates', async () => {
+    const { repo, driver } = makeRepo();
+    const created = await repo.batchCreateCards([
+      { conceptName: '标签概念', question: '如何过滤？', answer: '按标签。', tags: [' #英语 ', '复习', '英语'] },
+    ], { autoAccept: true, defaultTags: ['复习', '考点'] });
+    const cardId = created.cards[0].id;
+    expect((await repo.getCardDetail(cardId)).tags).toEqual(['英语', '复习', '考点']);
+    expect(await repo.listTags()).toEqual([
+      { tag: '复习', count: 1 },
+      { tag: '考点', count: 1 },
+      { tag: '英语', count: 1 },
+    ]);
+    expect((await repo.listPracticeCards({ kind: 'tag', tag: '#英语' })).map((card) => card.cardId))
+      .toEqual([cardId]);
+
+    const seeded = await driver.read();
+    expect(seeded).not.toBeNull();
+    seeded!.concepts[0].dueOn = '2026-12-20';
+    seeded!.concepts[0].intervalDays = 14;
+    seeded!.concepts[0].reps = 3;
+    await driver.write(seeded!);
+    const upgradedRepo = new FoldRepository({ driver, credentialStore: createMemoryCredentialStore() });
+    await upgradedRepo.updateCardTags(cardId, ['重点', '#重点', '英语']);
+    const paused = await upgradedRepo.bulkUpdateCards([cardId], 'pause');
+    expect(paused).toEqual({ affectedCount: 1, skippedCount: 0 });
+    expect((await upgradedRepo.getCardDetail(cardId)).summary).toMatchObject({
+      status: 'paused',
+      pausedReason: '手动批量暂停',
+      tags: ['重点', '英语'],
+    });
+    const resumed = await upgradedRepo.bulkUpdateCards([cardId], 'resume');
+    expect(resumed).toEqual({ affectedCount: 1, skippedCount: 0 });
+    const after = await driver.read();
+    expect(after!.concepts[0]).toMatchObject({ dueOn: '2026-12-20', intervalDays: 14, reps: 3 });
+
+    const draft = await upgradedRepo.batchCreateCards([
+      { conceptName: '批量动作', question: '草稿如何收下？', answer: '批量接受。' },
+    ]);
+    const draftId = draft.cards[0].id;
+    expect(await upgradedRepo.bulkUpdateCards([draftId, 'missing-card'], 'accept'))
+      .toEqual({ affectedCount: 1, skippedCount: 1 });
+    expect(await upgradedRepo.bulkUpdateCards([draftId], 'addTag', { tag: '#批量' }))
+      .toEqual({ affectedCount: 1, skippedCount: 0 });
+    expect((await upgradedRepo.getCardDetail(draftId)).tags).toEqual(['批量']);
+    expect(await upgradedRepo.bulkUpdateCards([cardId, draftId], 'archive'))
+      .toEqual({ affectedCount: 2, skippedCount: 0 });
+    expect(await upgradedRepo.listTags()).toEqual([]);
+
+    const legacy = after!;
+    delete (legacy.cards[0] as { tags?: string[] }).tags;
+    const legacyRepo = new FoldRepository({ driver: createMemoryDriver(legacy), credentialStore: createMemoryCredentialStore() });
+    expect((await legacyRepo.getCardDetail(cardId)).tags).toEqual([]);
+  });
+});
+
+describe('study pack sharing', () => {
+  it('exports and imports self-review cards, links exact source evidence, and deduplicates content', async () => {
+    const { repo, driver } = makeRepo();
+    const pack = parseStudyPack(JSON.stringify({
+      format: 'fold-pack/1',
+      title: 'TCP 复习',
+      description: '协议基础',
+      tags: ['网络', '复习'],
+      source: {
+        title: 'TCP 摘录',
+        kind: 'md',
+        content: 'TCP 通过序号与确认实现可靠传输。另有流量控制机制。',
+      },
+      cards: [{
+        conceptName: 'TCP 可靠性',
+        question: 'TCP 如何帮助接收方确认数据？',
+        answer: '通过确认机制。',
+        evidenceExcerpt: 'TCP 通过序号与确认实现可靠传输。',
+        tags: ['确认'],
+      }],
+    }));
+    const imported = await repo.importStudyPack(pack);
+    expect(imported).toMatchObject({ createdCards: 1, skippedDuplicates: 0, tags: ['网络', '复习', '确认'] });
+    expect(imported.sourceId).toBeTruthy();
+    const card = (await repo.listCards())[0];
+    expect(card).toMatchObject({ status: 'active', mode: 'self', tags: ['网络', '复习', '确认'] });
+    const detail = await repo.getCardDetail(card.id);
+    expect(detail.evidence?.quoteExact).toContain('TCP 通过序号与确认实现可靠传输。');
+    expect(detail.revisions[0].evidenceExcerpt).toBe('TCP 通过序号与确认实现可靠传输。');
+
+    const duplicate = await repo.importStudyPack(pack);
+    expect(duplicate).toMatchObject({ createdCards: 0, skippedDuplicates: 1, sourceId: imported.sourceId });
+    const current = await driver.read();
+    expect(current!.cards).toHaveLength(1);
+    expect(current!.attempts).toHaveLength(0);
+    expect(current!.sessions).toHaveLength(0);
+
+    const exported = await repo.exportStudyPack({ title: 'TCP 分享', sourceId: imported.sourceId });
+    expect(exported.filename).toBe('TCP-分享.foldpack.json');
+    expect(exported.cardCount).toBe(1);
+    const exportedPack = parseStudyPack(exported.content);
+    expect(exportedPack.source?.content).toContain('TCP 通过序号与确认实现可靠传输。');
+    expect(exportedPack.cards[0].tags).toEqual(['网络', '复习', '确认']);
   });
 });
 

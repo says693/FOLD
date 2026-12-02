@@ -320,7 +320,7 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
       <ReviewHeader task={task} onLeave={goBack} />
       <div className="review-body">
         <div className="review-inner">
-          <QuestionPaper attempt={attempt} isSelf={isSelf} />
+          <QuestionPaper attempt={attempt} isSelf={isSelf} revealed={!awaiting} />
           {awaiting ? (
             <AnswerPanel
               answer={answer}

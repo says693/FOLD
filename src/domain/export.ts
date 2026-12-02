@@ -1,5 +1,6 @@
 import { DEFAULT_DAILY_NEW, DEFAULT_DAILY_REVIEW, DEFAULT_TIMEZONE, SCHEDULER_ID } from './scheduler';
 import { ankiField } from './source';
+import { normalizeTags } from './batch-cards';
 import {
   DomainError,
   type AttemptRecord,
@@ -178,7 +179,7 @@ export function serializeJsonSnapshot(
   const sourceRevisions = state.sourceRevisions.map((r) => ({ ...r }));
   const chunks = state.chunks.map((c) => ({ ...c }));
   const concepts = state.concepts.map((c) => ({ ...c }));
-  const cards = state.cards.map((c) => ({ ...c }));
+  const cards = state.cards.map((c) => ({ ...c, tags: normalizeTags(c.tags) }));
   const cardRevisions = state.cardRevisions.map((r) => ({ ...r }));
   const sessions = state.sessions.map((s) => ({ ...s }));
   const messages = state.messages.map((m) => ({
@@ -462,6 +463,7 @@ export function validateAndParseJsonSnapshot(rawJson: string): FoldDatabaseState
       currentRevisionId: optStr(r, 'currentRevisionId', 'current_revision_id'),
       pausedReason: optStr(r, 'pausedReason', 'paused_reason'),
       guidedMeta: asObj(r.guidedMeta) ? (r.guidedMeta as unknown as CardRecord['guidedMeta']) : undefined,
+      tags: normalizeTags(Array.isArray(r.tags) ? r.tags.filter((tag): tag is string => typeof tag === 'string') : []),
       createdAt: reqStr(r, 'createdAt', 'created_at'),
       updatedAt: reqStr(r, 'updatedAt', 'updated_at'),
       archivedAt: optStr(r, 'archivedAt', 'archived_at'),

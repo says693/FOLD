@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Layers } from 'lucide-react';
 
+import { ClozeText } from '@/components/ClozeText';
 import { EmptyState, Loading } from '@/components/ui';
-import type { LearningInsights, PracticeCardItem, PracticeScope } from '@/domain/types';
+import { hasCloze } from '@/domain/cloze';
+import type { LearningInsights, PracticeCardItem, PracticeScope, TagCount } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
@@ -13,13 +15,16 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const initialScope = scope ?? { kind: 'all' as const };
   const [kind, setKind] = useState<PracticeScope['kind']>(initialScope.kind);
   const [sourceId, setSourceId] = useState(initialScope.sourceId ?? '');
+  const [tag, setTag] = useState(initialScope.tag ?? '');
   const [shuffle, setShuffle] = useState(Boolean(initialScope.shuffle));
   const currentScope = useMemo<PracticeScope>(() => ({
     kind,
     sourceId: kind === 'source' ? sourceId || null : null,
+    tag: kind === 'tag' ? tag || null : null,
     shuffle,
-  }), [kind, sourceId, shuffle]);
+  }), [kind, sourceId, tag, shuffle]);
   const [practiceSources, setPracticeSources] = useState<LearningInsights['practiceSources']>([]);
+  const [practiceTags, setPracticeTags] = useState<TagCount[]>([]);
   const [cards, setCards] = useState<PracticeCardItem[]>([]);
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
@@ -33,11 +38,13 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     setLoading(true);
     setError(null);
     try {
-      const [insights, rows] = await Promise.all([
+      const [insights, tags, rows] = await Promise.all([
         appService.learningInsights(),
+        appService.listTags(),
         appService.listPracticeCards(currentScope),
       ]);
       setPracticeSources(insights.practiceSources);
+      setPracticeTags(tags);
       setCards(rows);
       setIndex(0);
       setRevealed(false);
@@ -115,9 +122,13 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
       </header>
 
       <div className="practice-scope-bar">
-        <button type="button" className={`btn btn-sm ${kind === 'all' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setKind('all')}>全部启用卡</button>
-        <button type="button" className={`btn btn-sm ${kind === 'weak' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setKind('weak')}>薄弱题专项</button>
-        <select aria-label="按来源筛选" className="input" value={kind === 'source' ? sourceId : ''} onChange={(event) => { setSourceId(event.target.value); setKind(event.target.value ? 'source' : 'all'); }}>
+        <button type="button" className={`btn btn-sm ${kind === 'all' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setKind('all'); setSourceId(''); setTag(''); }}>全部启用卡</button>
+        <button type="button" className={`btn btn-sm ${kind === 'weak' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setKind('weak'); setSourceId(''); setTag(''); }}>薄弱题专项</button>
+        <select aria-label="按标签筛选" className="input" value={kind === 'tag' ? tag : ''} onChange={(event) => { const nextTag = event.target.value; setTag(nextTag); setSourceId(''); setKind(nextTag ? 'tag' : 'all'); }}>
+          <option value="">全部标签</option>
+          {practiceTags.map((item) => <option key={item.tag} value={item.tag}>{item.tag}（{item.count}）</option>)}
+        </select>
+        <select aria-label="按来源筛选" className="input" value={kind === 'source' ? sourceId : ''} onChange={(event) => { setSourceId(event.target.value); setTag(''); setKind(event.target.value ? 'source' : 'all'); }}>
           <option value="">全部来源</option>
           {practiceSources.map((source) => <option key={source.id} value={source.id}>{source.title}（{source.count}）</option>)}
         </select>
@@ -132,7 +143,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
         ) : cards.length === 0 ? (
           <EmptyState icon={Layers} title="当前范围没有启用卡片" copy="切换练习范围，或先到卡片库收下草稿。">
             <button type="button" className="btn btn-primary" onClick={() => navigate({ name: 'cards' })}>去卡片库</button>
-            {kind !== 'all' ? <button type="button" className="btn btn-ghost" onClick={() => setKind('all')}>全部启用卡</button> : null}
+            {kind !== 'all' ? <button type="button" className="btn btn-ghost" onClick={() => { setKind('all'); setSourceId(''); setTag(''); }}>全部启用卡</button> : null}
           </EmptyState>
         ) : finished ? (
           <div className="practice-summary">
@@ -150,7 +161,16 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
               {currentCard.sourceTitle ? <span className="chip chip-plain">{currentCard.sourceTitle}</span> : null}
               {currentCard.lapses > 0 ? <span className="chip chip-amber">遗忘 {currentCard.lapses} 次</span> : null}
             </div>
-            <div className="practice-question">{currentCard.question}</div>
+            <div className="practice-question">
+              {hasCloze(currentCard.question)
+                ? <ClozeText text={currentCard.question} revealed={revealed} />
+                : currentCard.question}
+            </div>
+            {currentCard.tags?.length ? (
+              <div className="detail-tags-row practice-tags">
+                {currentCard.tags.map((item) => <span key={item} className="tag-chip">{item}</span>)}
+              </div>
+            ) : null}
             <textarea className="textarea" aria-label="试着先写出要点（可选）" placeholder="试着先写出要点（可选）" rows={3} value={recall} onChange={(event) => setRecall(event.target.value)} />
             {revealed ? (
               <>

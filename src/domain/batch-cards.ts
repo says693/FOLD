@@ -1,4 +1,5 @@
 import { contextAround, splitSourceBlocks } from './source';
+import { extractClozeAnswers, hasCloze, stripClozeToPlainAnswer } from './cloze';
 import type {
   BatchCardFormat,
   BatchParseResult,
@@ -18,6 +19,61 @@ const QA_MARKER = /^\s*(Q|A|问|答|题目|答案)\s*[:：]\s*(.*)$/i;
 const CONCEPT_MARKER = /^\s*(?:概念|concept)\s*[:：]\s*(.*)$/i;
 const ANKI_HEADER = /^\s*#(?:separator|html|tags)\s*:/i;
 export const MAX_BATCH_INPUT_CHARS = 500_000;
+
+export function normalizeTags(tags?: string[]): string[] {
+  if (!tags) return [];
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tags) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().replace(/^#+/, '').trim();
+    const tag = Array.from(trimmed).slice(0, 24).join('');
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    normalized.push(tag);
+    if (normalized.length === 8) break;
+  }
+  return normalized;
+}
+
+function isHexColorTag(tag: string): boolean {
+  if (!tag.startsWith('#')) return false;
+  const value = tag.slice(1);
+  return (value.length === 3 || value.length === 4 || value.length === 6 || value.length === 8)
+    && /^[0-9a-f]+$/i.test(value);
+}
+
+function stripTrailingTags(text: string): { text: string; tags: string[] } {
+  const trimmed = text.trimEnd();
+  let cursor = trimmed.length;
+  let tailStart = trimmed.length;
+  const trailingTokens: string[] = [];
+  while (cursor > 0) {
+    while (cursor > 0 && /\s/u.test(trimmed[cursor - 1])) cursor -= 1;
+    const tokenEnd = cursor;
+    while (cursor > 0 && !/\s/u.test(trimmed[cursor - 1])) cursor -= 1;
+    const token = trimmed.slice(cursor, tokenEnd);
+    const tokenLength = Array.from(token).length;
+    if (!token.startsWith('#') || token.startsWith('##') || tokenLength < 2 || tokenLength > 25) break;
+    trailingTokens.unshift(token);
+    tailStart = cursor;
+    if (cursor === 0) break;
+  }
+  if (trailingTokens.length === 0) return { text: trimmed, tags: [] };
+  const retainedColors = trailingTokens.filter(isHexColorTag);
+  const prefix = trimmed.slice(0, tailStart).trimEnd();
+  const retainedText = retainedColors.length
+    ? `${prefix}${prefix ? ' ' : ''}${retainedColors.join(' ')}`
+    : prefix;
+  return {
+    text: retainedText,
+    tags: normalizeTags(trailingTokens.filter((token) => !isHexColorTag(token))),
+  };
+}
+
+function parseTagColumn(text: string | undefined): string[] {
+  return normalizeTags(text?.split(/[,;\s]+/u).filter(Boolean));
+}
 
 function cleanLines(rawText: string): Array<{ text: string; line: number }> {
   return rawText
@@ -167,6 +223,39 @@ function parseCsvLine(text: string): string[] {
   return fields;
 }
 
+function parseClozeLines(lines: Array<{ text: string; line: number }>): {
+  candidates: Candidate[];
+  skipped: BatchParseResult['skipped'];
+} {
+  const candidates: Candidate[] = [];
+  const skipped: BatchParseResult['skipped'] = [];
+  let heading = '';
+  for (const { text, line } of lines) {
+    const headingMatch = /^\s{0,3}#{1,3}\s+(.+?)\s*#*\s*$/.exec(text);
+    if (headingMatch) {
+      heading = stripMarkdownNoise(headingMatch[1]);
+      continue;
+    }
+    if (!text.trim() || !hasCloze(text)) continue;
+    const cleaned = stripTrailingTags(text);
+    const answers = extractClozeAnswers(cleaned.text);
+    const answer = `答案：${answers.join('；')}\n完整：${stripClozeToPlainAnswer(cleaned.text)}`;
+    if (!answers.length || !answer.trim()) {
+      skipped.push({ line, reason: '挖空内容缺少可用答案，已跳过。' });
+      continue;
+    }
+    const prompt = cleaned.text.replace(/\s+/g, ' ').trim();
+    candidates.push({
+      line,
+      conceptName: heading || normalizeConcept(prompt.replace(/\{\{[^{}]*\}\}/gu, '填空')),
+      question: cleaned.text,
+      answer,
+      tags: cleaned.tags,
+    });
+  }
+  return { candidates, skipped };
+}
+
 function parseMarkdown(lines: Array<{ text: string; line: number }>): {
   candidates: Candidate[];
   skipped: BatchParseResult['skipped'];
@@ -260,6 +349,9 @@ export function parseBatchCards(rawText: string): BatchParseResult {
   if (hasQa) {
     detectedFormat = 'qa';
     parsed = parseQa(lines);
+  } else if (hasCloze(input)) {
+    detectedFormat = 'cloze';
+    parsed = parseClozeLines(lines);
   } else if (delimiterLines.length > 0) {
     detectedFormat = 'delimiter';
     parsed = {
@@ -293,7 +385,8 @@ export function parseBatchCards(rawText: string): BatchParseResult {
         line,
         question: fields[0].trim(),
         answer: fields[1].trim().replace(/<br\s*\/?>/gi, '\n'),
-        conceptName: fields.length > 2 ? (fields[fields.length - 1]?.trim() ?? '') : '',
+        conceptName: fields.length > 3 ? (fields[fields.length - 1]?.trim() ?? '') : '',
+        tags: fields.length > 2 ? parseTagColumn(fields[2]) : [],
       });
     }
   }
@@ -304,8 +397,10 @@ export function parseBatchCards(rawText: string): BatchParseResult {
     : [...parsed.skipped];
   const seen = new Set<string>();
   for (const candidate of parsed.candidates) {
-    const question = candidate.question.trim();
-    const answer = candidate.answer.trim();
+    const cleanQuestion = stripTrailingTags(candidate.question);
+    const cleanAnswer = stripTrailingTags(candidate.answer);
+    const question = cleanQuestion.text.trim();
+    const answer = cleanAnswer.text.trim();
     if (!question || !answer) {
       skipped.push({ line: candidate.line, reason: '问题或答案为空，已跳过。' });
       continue;
@@ -321,7 +416,14 @@ export function parseBatchCards(rawText: string): BatchParseResult {
       continue;
     }
     seen.add(key);
-    items.push({ conceptName, question, answer });
+    items.push({
+      conceptName,
+      question,
+      answer,
+      ...(normalizeTags([...(candidate.tags ?? []), ...cleanQuestion.tags, ...cleanAnswer.tags]).length > 0
+        ? { tags: normalizeTags([...(candidate.tags ?? []), ...cleanQuestion.tags, ...cleanAnswer.tags]) }
+        : {}),
+    });
   }
   return { detectedFormat, items, skipped };
 }

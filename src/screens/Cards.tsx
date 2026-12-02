@@ -13,11 +13,13 @@ import {
 
 import { BatchCardImportModal } from '@/components/BatchCardImportModal';
 import { Modal } from '@/components/Modal';
+import { StudyPackModal } from '@/components/StudyPackModal';
 import { EmptyState, ErrorState, Field, Loading, Spinner } from '@/components/ui';
-import type { CardSummary } from '@/domain/types';
+import type { BulkCardAction, CardSummary, TagCount } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { originLabel, relativeDue, statusLabel } from '@/lib/format';
 import { appService } from '@/services/app-service';
+import { downloadText } from '@/services/files';
 import { useApp } from '@/store';
 
 const FILTERS: { key: string; label: string }[] = [
@@ -49,6 +51,12 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingArchive, setPendingArchive] = useState<CardSummary | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
+  const [studyPackOpen, setStudyPackOpen] = useState(false);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkTag, setBulkTag] = useState('');
+  const [tags, setTags] = useState<TagCount[]>([]);
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [answerSearch, setAnswerSearch] = useState<Record<string, string>>({});
 
@@ -57,16 +65,18 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const [manualConcept, setManualConcept] = useState('');
   const [manualQuestion, setManualQuestion] = useState('');
   const [manualAnswer, setManualAnswer] = useState('');
+  const [manualTags, setManualTags] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
   const draftIds = cards.filter((card) => card.status === 'draft').map((card) => card.id);
   const visibleCards = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    if (!query) return cards;
-    return cards.filter((card) =>
+    const filtered = selectedTag ? cards.filter((card) => card.tags?.includes(selectedTag)) : cards;
+    if (!query) return filtered;
+    return filtered.filter((card) =>
       [card.conceptName, card.question, card.answerPreview, answerSearch[card.id] ?? '', card.sourceTitle ?? '']
         .some((value) => value.toLocaleLowerCase().includes(query)),
     );
-  }, [answerSearch, cards, search]);
+  }, [answerSearch, cards, search, selectedTag]);
 
   useEffect(() => {
     if (!search.trim() || cards.length === 0) {
@@ -109,8 +119,13 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
     setLoading(true);
     setError(null);
     try {
-      const rows = await appService.listCards(filter === 'all' ? undefined : filter);
+      const [rows, tagRows] = await Promise.all([
+        appService.listCards(filter === 'all' ? undefined : filter),
+        appService.listTags(),
+      ]);
       setCards(rows);
+      setTags(tagRows);
+      setSelectedIds((current) => current.filter((id) => rows.some((card) => card.id === id)));
     } catch (err) {
       setError(normalizeError(err).message);
     } finally {
@@ -158,6 +173,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
     setManualConcept('');
     setManualQuestion('');
     setManualAnswer('');
+    setManualTags('');
     setManualError(null);
     setManualOpen(true);
   }
@@ -182,6 +198,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
         originNote: '用户手写 · 个人自评',
         mode: 'self',
         sessionId: null,
+        tags: manualTags.split(/[\s,，;；]+/).filter(Boolean),
       });
       setManualOpen(false);
       await Promise.all([load(), refreshOverview(), markOnboarded()]);
@@ -193,6 +210,30 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
       toast('error', '没有保存', msg);
     } finally {
       setManualBusy(false);
+    }
+  }
+
+  async function runBulk(action: BulkCardAction, payload?: { tag?: string }) {
+    if (!selectedIds.length) return;
+    try {
+      const result = await appService.bulkUpdateCards(selectedIds, action, payload);
+      await Promise.all([load(), refreshOverview()]);
+      toast('success', '批量操作完成', `已处理 ${result.affectedCount} 张${result.skippedCount ? `，跳过 ${result.skippedCount} 张` : ''}。`);
+      if (action === 'addTag') setBulkTag('');
+      setSelectedIds([]);
+    } catch (err) {
+      toast('error', '批量操作失败', normalizeError(err).message);
+    }
+  }
+
+  async function exportSelected() {
+    if (!selectedIds.length) return;
+    try {
+      const result = await appService.exportStudyPack({ title: '自选卡片包', cardIds: selectedIds });
+      downloadText(result.filename, result.content, 'application/json;charset=utf-8');
+      toast('success', '学习包已导出', `共 ${result.cardCount} 张卡片。`);
+    } catch (err) {
+      toast('error', '导出失败', normalizeError(err).message);
     }
   }
 
@@ -233,6 +274,8 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               <Upload size={12} />
               批量导入卡片
             </button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setStudyPackOpen(true)}>学习包</button>
+            <button type="button" className={`btn btn-sm ${bulkMode ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setBulkMode((current) => !current); if (bulkMode) setSelectedIds([]); }}>批量管理</button>
             {draftIds.length > 0 ? (
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => void acceptDrafts()}>
                 一键收下草稿 ({draftIds.length})
@@ -270,6 +313,12 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
           <input className="input" type="search" aria-label="搜索卡片" placeholder="搜索概念、题目或答案…" value={search} onChange={(event) => setSearch(event.target.value)} />
           {search ? <button type="button" className="icon-btn" aria-label="清除搜索" onClick={() => setSearch('')}><X size={14} /></button> : null}
         </div>
+        {tags.length > 0 ? (
+          <div className="cards-tag-bar">
+            <button type="button" className={`tag-chip${selectedTag === null ? ' active' : ''}`} onClick={() => setSelectedTag(null)}>全部标签</button>
+            {tags.map((item) => <button key={item.tag} type="button" className={`tag-chip${selectedTag === item.tag ? ' active' : ''}`} onClick={() => setSelectedTag(item.tag)}>{item.tag} · {item.count}</button>)}
+          </div>
+        ) : null}
       </div>
 
       <div className="scroll cards-scroll">
@@ -308,14 +357,30 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
           </EmptyState>
         ) : (
           <div>
+            {bulkMode ? (
+              <div className="cards-bulk-bar">
+                <span>已选 {selectedIds.length} 张</span>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSelectedIds(visibleCards.map((card) => card.id))}>全选当前</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSelectedIds([])}>清空</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void runBulk('accept')}>启用</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void runBulk('pause')}>暂停</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void runBulk('resume')}>恢复</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void runBulk('archive')}>归档</button>
+                <input className="input" value={bulkTag} onChange={(event) => setBulkTag(event.target.value)} placeholder="标签" aria-label="批量标签" />
+                <button type="button" className="btn btn-sm btn-ghost" disabled={!bulkTag.trim()} onClick={() => void runBulk('addTag', { tag: bulkTag.trim() })}>批量加标签</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void exportSelected()}>导出学习包</button>
+              </div>
+            ) : null}
             {visibleCards.map((card) => (
               <div key={card.id} className="card-row">
+                {bulkMode ? <input type="checkbox" className="card-select-check" checked={selectedIds.includes(card.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, card.id] : current.filter((id) => id !== card.id))} onClick={(event) => event.stopPropagation()} aria-label={`选择 ${card.conceptName}`} /> : null}
                 <button
                   type="button"
                   className="card-row-main"
                   onClick={() => navigate({ name: 'card', cardId: card.id })}
                 >
                   <span className="card-row-question">{card.question}</span>
+                  {card.tags?.length ? <span className="pack-tags">{card.tags.map((tag) => <span className="tag-chip" key={tag}>{tag}</span>)}</span> : null}
                   {card.evidenceExcerpt ? (
                     <span className="card-row-excerpt">{card.evidenceExcerpt}</span>
                   ) : null}
@@ -436,6 +501,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               }}
               placeholder="例如：在材料 A 的版本 1 中，条目何时从蓝色盒移到绿色盒？"
             />
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setManualQuestion((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}{{答案}} `)}>插入 {'{{挖空}}'}</button>
           </Field>
           <Field label="参考答案">
             <textarea
@@ -448,6 +514,9 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               }}
               placeholder="例如：登记完成后。"
             />
+          </Field>
+          <Field label="标签（逗号或空格分隔）">
+            <input className="input" value={manualTags} onChange={(event) => setManualTags(event.target.value)} placeholder="例如：重点 复习" />
           </Field>
           {manualError ? (
             <div className="form-error" role="alert">
@@ -465,6 +534,16 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
         onClose={() => setBatchOpen(false)}
         onImported={async () => {
           await Promise.all([load(), refreshOverview(), markOnboarded()]);
+        }}
+      />
+
+      <StudyPackModal
+        open={studyPackOpen}
+        onClose={() => setStudyPackOpen(false)}
+        onImported={async (_result, nextAction) => {
+          await Promise.all([load(), refreshOverview(), markOnboarded()]);
+          setStudyPackOpen(false);
+          if (nextAction === 'practice') navigate({ name: 'practice', scope: { kind: 'all' } });
         }}
       />
 

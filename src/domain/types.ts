@@ -12,6 +12,7 @@ export type SourceOrigin =
   | 'revision'
   | 'guided_catalog'
   | 'guided_custom';
+export type SourceKind = string;
 export type Verdict = 'correct' | 'partial' | 'wrong' | 'insufficient_evidence';
 export type AttemptStatus =
   | 'awaiting'
@@ -131,6 +132,7 @@ export interface CardRecord {
   currentRevisionId: string | null;
   pausedReason: string | null;
   guidedMeta?: GuidedCardMeta;
+  tags?: string[];
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -552,6 +554,7 @@ export interface CardSummary {
   pausedReason: string | null;
   reps: number;
   lapses: number;
+  tags?: string[];
 }
 
 export interface CardDetail {
@@ -559,6 +562,7 @@ export interface CardDetail {
   concept: ConceptView;
   revisions: CardRevisionRecord[];
   evidence: ChunkView | null;
+  tags?: string[];
 }
 
 export interface AttemptView {
@@ -695,6 +699,7 @@ export interface CardDraftInput {
   originNote: string | null;
   mode: CardMode;
   sessionId: string | null;
+  tags?: string[];
 }
 
 export interface CardRevisionInput {
@@ -896,12 +901,13 @@ export interface SettingsView {
   sampleLoaded: boolean;
 }
 
-export type BatchCardFormat = 'qa' | 'delimiter' | 'tsv' | 'markdown' | 'unknown';
+export type BatchCardFormat = 'qa' | 'delimiter' | 'tsv' | 'markdown' | 'cloze' | 'unknown';
 
 export interface BatchParsedCard {
   conceptName: string;
   question: string;
   answer: string;
+  tags?: string[];
 }
 
 export interface BatchParseResult {
@@ -936,8 +942,9 @@ export interface ExtractCardsResult {
 }
 
 export interface PracticeScope {
-  kind: 'all' | 'weak' | 'source';
+  kind: 'all' | 'weak' | 'source' | 'tag';
   sourceId?: string | null;
+  tag?: string | null;
   shuffle?: boolean;
 }
 
@@ -953,6 +960,52 @@ export interface PracticeCardItem {
   lapses: number;
   state: ScheduleStateName;
   dueOn: string | null;
+  tags?: string[];
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
+}
+
+export type BulkCardAction = 'accept' | 'pause' | 'resume' | 'archive' | 'addTag';
+
+export interface BulkCardActionResult {
+  affectedCount: number;
+  skippedCount: number;
+}
+
+export interface StudyPackCard {
+  conceptName: string;
+  question: string;
+  answer: string;
+  evidenceExcerpt?: string;
+  tags?: string[];
+}
+
+export interface StudyPackV1 {
+  format: 'fold-pack/1';
+  title: string;
+  description: string;
+  category?: string;
+  tags: string[];
+  exportedAt?: string;
+  source?: { title: string; kind?: SourceKind; content: string } | null;
+  cards: StudyPackCard[];
+}
+
+export interface StarterPackMeta extends StudyPackV1 {
+  id: string;
+  difficulty: '入门' | '进阶' | '考试冲刺';
+  estimatedMinutes: number;
+}
+
+export interface StudyPackImportResult {
+  packTitle: string;
+  sourceId: string | null;
+  createdCards: number;
+  skippedDuplicates: number;
+  tags: string[];
 }
 
 export interface LearningInsights {

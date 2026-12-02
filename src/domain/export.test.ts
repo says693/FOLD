@@ -9,6 +9,29 @@ import {
 import { createEmptyState } from '../services/storage';
 
 describe('fold-export/1 JSON snapshot & secret scrubbing', () => {
+  it('round-trips normalized card tags and upgrades snapshots without tags to an empty array', () => {
+    const state = createEmptyState('Asia/Shanghai');
+    state.concepts.push({
+      id: 'con_tags', sourceId: null, chunkId: null, name: '标签测试', origin: 'user_selected',
+      state: 'new', ease: 2.5, intervalDays: 0, reps: 0, lapses: 0, dueOn: null,
+      lastReviewedAt: null, scheduler: 'fold-sm2e-1', createdAt: '2026-11-15T00:00:00Z', archivedAt: null,
+    });
+    state.cards.push({
+      id: 'card_tags', conceptId: 'con_tags', sessionId: null, kind: 'recall', status: 'draft', mode: 'self',
+      currentRevisionId: null, pausedReason: null, createdAt: '2026-11-15T00:00:00Z',
+      updatedAt: '2026-11-15T00:00:00Z', archivedAt: null, tags: [' #网络 ', '网络', '考点'],
+    });
+    const snapshot = serializeJsonSnapshot(state);
+    expect(snapshot.data.cards[0].tags).toEqual(['网络', '考点']);
+    const parsed = validateAndParseJsonSnapshot(JSON.stringify(snapshot));
+    expect(parsed.cards[0].tags).toEqual(['网络', '考点']);
+
+    const legacy = JSON.parse(JSON.stringify(snapshot)) as { data: { cards: Array<Record<string, unknown>> } };
+    delete legacy.data.cards[0].tags;
+    const upgraded = validateAndParseJsonSnapshot(JSON.stringify(legacy));
+    expect(upgraded.cards[0].tags).toEqual([]);
+  });
+
   it('strips API keys, tokens, and secrets from snapshot exports', () => {
     const state = createEmptyState('Asia/Shanghai');
     state.sources.push({

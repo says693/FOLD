@@ -23,6 +23,7 @@ import {
   statusLabel,
 } from '@/lib/format';
 import { appService } from '@/services/app-service';
+import { downloadText } from '@/services/files';
 import { useApp } from '@/store';
 
 const ORIGINS: ExerciseOrigin[] = ['source_exact', 'adapted', 'generated', 'unspecified'];
@@ -53,6 +54,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
   const [originNote, setOriginNote] = useState('');
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [newTag, setNewTag] = useState('');
 
   const applyDetail = useCallback((next: CardDetail) => {
     setDetail(next);
@@ -187,6 +189,45 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
     }
   }
 
+  async function removeTag(tag: string) {
+    if (!detail || busy) return;
+    setBusy('tags');
+    try {
+      const next = await appService.updateCardTags(detail.summary.id, (detail.summary.tags ?? []).filter((item) => item !== tag));
+      applyDetail(next);
+    } catch (err) {
+      toast('error', '移除标签失败', normalizeError(err).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function addTag() {
+    if (!detail || busy || !newTag.trim()) return;
+    const tag = newTag.trim();
+    setBusy('tags');
+    try {
+      const next = await appService.updateCardTags(detail.summary.id, Array.from(new Set([...(detail.summary.tags ?? []), tag])));
+      applyDetail(next);
+      setNewTag('');
+    } catch (err) {
+      toast('error', '添加标签失败', normalizeError(err).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function exportPack() {
+    if (!detail) return;
+    try {
+      const result = await appService.exportStudyPack({ title: detail.summary.conceptName, cardIds: [detail.summary.id] });
+      downloadText(result.filename, result.content, 'application/json;charset=utf-8');
+      toast('success', '学习包已导出', `共 ${result.cardCount} 张卡片。`);
+    } catch (err) {
+      toast('error', '导出失败', normalizeError(err).message);
+    }
+  }
+
   function locateEvidence() {
     if (!detail?.evidence || !detail.summary.sourceId) return;
     navigate({
@@ -254,6 +295,13 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
           )}
           <span className="chip chip-plain">{schedulerLabel(concept.state)}</span>
         </div>
+        <div className="detail-tags-row">
+          {(summary.tags ?? []).map((tag) => (
+            <span className="tag-chip" key={tag}>{tag}<button type="button" className="icon-btn" aria-label={`移除标签 ${tag}`} onClick={() => void removeTag(tag)}>×</button></span>
+          ))}
+          <input className="input" value={newTag} onChange={(event) => setNewTag(event.target.value)} placeholder="添加标签" aria-label="添加标签" />
+          <button type="button" className="btn btn-sm btn-ghost" disabled={!newTag.trim() || busy === 'tags'} onClick={() => void addTag()}>添加标签</button>
+        </div>
         {!editing ? (
           <div className="card-detail-actions">
             {summary.status === 'draft' ? (
@@ -296,6 +344,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
                 归档
               </button>
             ) : null}
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void exportPack()}>导出学习包</button>
             {summary.status === 'active' ? (
               <button
                 type="button"

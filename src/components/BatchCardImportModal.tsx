@@ -19,19 +19,26 @@ const FORMAT_LABELS: Record<string, string> = {
   delimiter: '术语与定义',
   tsv: 'Anki / TSV',
   markdown: 'Markdown 问答',
+  cloze: '挖空填空卡',
   unknown: '未识别',
 };
 
 const QA_SAMPLE = 'Q: 什么是间隔重复？\nA: 在逐渐拉长的时间间隔后复习内容，帮助长期记忆。\n\nQ: 什么是主动回忆？\nA: 先尝试从记忆中提取答案，再查看参考内容。';
 const TSV_SAMPLE = '问题\t答案\n什么是间隔重复？\t在逐渐拉长的时间间隔后复习内容。\n什么是主动回忆？\t先尝试从记忆中提取答案，再查看参考内容。';
+const CLOZE_SAMPLE = '主动回忆\n回忆时应先{{尝试从记忆中提取答案}}，再查看参考内容。\n\n间隔重复\n复习安排应采用{{c1::逐渐拉长的时间间隔::核心策略}}，帮助内容进入长期记忆。\n\n费曼技巧\n用自己的话{{解释一个概念}}，更容易发现理解缺口。';
 
 export function BatchCardImportModal({ open, onClose, onImported }: BatchCardImportModalProps) {
   const toast = useApp((state) => state.toast);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [rawText, setRawText] = useState('');
+  const [rawTags, setRawTags] = useState('');
   const [autoAccept, setAutoAccept] = useState(true);
   const [busy, setBusy] = useState(false);
   const parsed = useMemo(() => parseBatchCards(rawText), [rawText]);
+  const defaultTags = useMemo(
+    () => rawTags.split(/[\s,，;；]+/).filter(Boolean),
+    [rawTags],
+  );
 
   async function loadFile(file?: File) {
     if (!file) return;
@@ -46,10 +53,11 @@ export function BatchCardImportModal({ open, onClose, onImported }: BatchCardImp
     if (busy || parsed.items.length === 0) return;
     setBusy(true);
     try {
-      const result = await appService.batchCreateCards(parsed.items, { autoAccept, mode: 'self' });
+      const result = await appService.batchCreateCards(parsed.items, { autoAccept, mode: 'self', defaultTags });
       toast('success', `已导入 ${result.createdCount} 张卡片`, autoAccept ? '卡片已启用并加入复习队列。' : '卡片已保存为草稿。');
       onImported(result);
       setRawText('');
+      setRawTags('');
       setAutoAccept(true);
       onClose();
     } catch (error) {
@@ -65,6 +73,7 @@ export function BatchCardImportModal({ open, onClose, onImported }: BatchCardImp
         <div className="batch-import-toolbar">
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRawText(QA_SAMPLE)}>填入 Q/A 示例</button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRawText(TSV_SAMPLE)}>填入 Anki/TSV 示例</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRawText(CLOZE_SAMPLE)}>填入挖空填空示例</button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => fileInputRef.current?.click()}>上传文件</button>
           <input
             ref={fileInputRef}
@@ -85,6 +94,16 @@ export function BatchCardImportModal({ open, onClose, onImported }: BatchCardImp
           onChange={(event) => setRawText(event.target.value)}
           placeholder={'粘贴 Q: 问题 / A: 答案、术语：定义、问题 | 答案、Anki TSV，或 Markdown 标题与问答。'}
         />
+        <label className="field">
+          <span className="field-label">统一标签（可选，逗号或空格分隔）</span>
+          <input
+            className="input"
+            type="text"
+            value={rawTags}
+            onChange={(event) => setRawTags(event.target.value)}
+            placeholder="例如：期末 高频"
+          />
+        </label>
         <div className="batch-import-summary">
           格式：{FORMAT_LABELS[parsed.detectedFormat] ?? parsed.detectedFormat} · 已识别 {parsed.items.length} 张
         </div>
@@ -95,6 +114,11 @@ export function BatchCardImportModal({ open, onClose, onImported }: BatchCardImp
                 <strong>{item.conceptName}</strong>
                 <div>{item.question}</div>
                 <div className="faint">{item.answer}</div>
+                {(item.tags?.length || defaultTags.length) ? (
+                  <div className="pack-tags">
+                    {Array.from(new Set([...(item.tags ?? []), ...defaultTags])).map((tag) => <span className="tag-chip" key={tag}>{tag}</span>)}
+                  </div>
+                ) : null}
               </div>
             ))}
             {parsed.items.length > 20 ? <div className="faint tiny">另有 {parsed.items.length - 20} 张未显示</div> : null}

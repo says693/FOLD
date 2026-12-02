@@ -42,7 +42,7 @@ describe('parseBatchCards', () => {
     const parsed = parseBatchCards('#separator:tab\n#html:true\n#tags:demo\n问题\t答案\t标签\t反射\n法线在哪里？\t入射点<br/>的垂线\t光学\t反射');
     expect(parsed.detectedFormat).toBe('tsv');
     expect(parsed.items).toEqual([
-      { conceptName: '反射', question: '法线在哪里？', answer: '入射点\n的垂线' },
+      { conceptName: '反射', question: '法线在哪里？', answer: '入射点\n的垂线', tags: ['光学'] },
     ]);
     expect(parseBatchCards('"GET, POST" , "请求方法"\n状态码,返回结果').items).toHaveLength(2);
   });
@@ -89,6 +89,35 @@ describe('parseBatchCards', () => {
     const started = performance.now();
     parseBatchCards(`x${' '.repeat(64_000)}`);
     expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it('parses Cloze cards, gathers trailing tags, and keeps color tokens intact', () => {
+    const cloze = parseBatchCards('## 网络基础\nHTTP 使用 {{c1::请求—响应::通信模型}}。 #计算机 #协议');
+    expect(cloze.detectedFormat).toBe('cloze');
+    expect(cloze.items).toEqual([{
+      conceptName: '网络基础',
+      question: 'HTTP 使用 {{c1::请求—响应::通信模型}}。',
+      answer: '答案：请求—响应\n完整：HTTP 使用 请求—响应。',
+      tags: ['计算机', '协议'],
+    }]);
+
+    const tagged = parseBatchCards('Q: CSS 使用 #fff 颜色？ #前端\nA: #abcdef #考点');
+    expect(tagged.items).toEqual([{
+      conceptName: 'CSS 使用 #fff 颜色',
+      question: 'CSS 使用 #fff 颜色？',
+      answer: '#abcdef',
+      tags: ['前端', '考点'],
+    }]);
+  });
+
+  it('parses TSV third-column tags with commas, semicolons, whitespace, and optional hashes', () => {
+    expect(parseBatchCards('问题\t答案\t标签\nDNS 做什么？\t解析域名\t#网络,考点;基础').items)
+      .toEqual([{
+        conceptName: 'DNS 做什么',
+        question: 'DNS 做什么？',
+        answer: '解析域名',
+        tags: ['网络', '考点', '基础'],
+      }]);
   });
 });
 

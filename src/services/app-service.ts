@@ -5,6 +5,8 @@ import {
   type AttemptView,
   type BatchImportResult,
   type BatchParsedCard,
+  type BulkCardAction,
+  type BulkCardActionResult,
   type Bootstrap,
   type BooleanResult,
   type CardDetail,
@@ -42,6 +44,9 @@ import {
   type SourceSummary,
   type StudySettings,
   type StudySettingsInput,
+  type StudyPackImportResult,
+  type StudyPackV1,
+  type TagCount,
   type Task,
   type TaskOutcome,
   type TestModelResult,
@@ -551,7 +556,7 @@ class FoldAppService {
 
   async batchCreateCards(
     items: BatchParsedCard[],
-    options?: { autoAccept?: boolean; mode?: 'ai' | 'self' },
+    options?: { autoAccept?: boolean; mode?: 'ai' | 'self'; defaultTags?: string[] },
   ): Promise<BatchImportResult> {
     return this.repo.batchCreateCards(items, options);
   }
@@ -601,6 +606,38 @@ class FoldAppService {
 
   async archiveCard(cardId: string): Promise<CardDetail> {
     return this.repo.archiveCard(cardId);
+  }
+
+  async listTags(): Promise<TagCount[]> {
+    return this.repo.listTags();
+  }
+
+  async updateCardTags(cardId: string, tags: string[]): Promise<CardDetail> {
+    return this.repo.updateCardTags(cardId, tags);
+  }
+
+  async bulkUpdateCards(
+    cardIds: string[],
+    action: BulkCardAction,
+    payload?: { tag?: string },
+  ): Promise<BulkCardActionResult> {
+    return this.repo.bulkUpdateCards(cardIds, action, payload);
+  }
+
+  async exportStudyPack(options: {
+    title: string;
+    description?: string;
+    sourceId?: string | null;
+    cardIds?: string[];
+  }): Promise<{ filename: string; content: string; cardCount: number }> {
+    return this.repo.exportStudyPack(options);
+  }
+
+  async importStudyPack(
+    pack: StudyPackV1,
+    options?: { autoAccept?: boolean },
+  ): Promise<StudyPackImportResult> {
+    return this.repo.importStudyPack(pack, options);
   }
 
   // ---------------- Review ----------------
