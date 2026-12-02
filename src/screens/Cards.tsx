@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import { BatchCardImportModal } from '@/components/BatchCardImportModal';
+import { DedupCardsModal } from '@/components/DedupCardsModal';
 import { Modal } from '@/components/Modal';
 import { StudyPackModal } from '@/components/StudyPackModal';
 import { EmptyState, ErrorState, Field, Loading, Spinner } from '@/components/ui';
@@ -52,6 +53,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const [pendingArchive, setPendingArchive] = useState<CardSummary | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
   const [studyPackOpen, setStudyPackOpen] = useState(false);
+  const [dedupOpen, setDedupOpen] = useState(false);
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkTag, setBulkTag] = useState('');
@@ -277,6 +279,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setStudyPackOpen(true)}>学习包</button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => navigate({ name: 'mistakes' })}>错题本</button>
             <button type="button" className={`btn btn-sm ${bulkMode ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setBulkMode((current) => !current); if (bulkMode) setSelectedIds([]); }}>批量管理</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDedupOpen(true)}>查重清理</button>
             {draftIds.length > 0 ? (
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => void acceptDrafts()}>
                 一键收下草稿 ({draftIds.length})
@@ -331,7 +334,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
           <EmptyState
             icon={filter === 'draft' ? FileSearch : Layers}
             title={
-              search.trim()
+              search.trim() || selectedTag !== null
                 ? '没有匹配的卡片'
                 : filter === 'all'
                 ? '还没有卡片'
@@ -340,21 +343,29 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
                   : `没有${FILTERS.find((item) => item.key === filter)?.label ?? ''}的卡片`
             }
             copy={
-              search.trim()
-                ? '试试其他关键词，或清除搜索条件。'
+              search.trim() || selectedTag !== null
+                ? '当前筛选条件下没有卡片，可以清除筛选后重新查看。'
                 : filter === 'all'
                 ? '先读一段原文，选中一句话，在分叉里把解释收成草稿。你也可以手写一张个人自评卡。'
                 : '换一个筛选，或从原文开始生成一张新卡。'
             }
           >
-            <button type="button" className="btn btn-primary" onClick={() => navigate({ name: 'library' })}>
-              去书架
-            </button>
-            {filter !== 'all' ? (
+            {search.trim() || selectedTag !== null ? (
+              <button type="button" className="btn btn-primary" onClick={() => { setSearch(''); setSelectedTag(null); }}>
+                清除筛选
+              </button>
+            ) : filter === 'all' ? (
+              <>
+                <button type="button" className="btn btn-primary" onClick={() => setStudyPackOpen(true)}>浏览精选学习包</button>
+                <button type="button" className="btn btn-ghost" onClick={() => setBatchOpen(true)}>批量导入卡片</button>
+                <button type="button" className="btn btn-ghost" onClick={openManual}>手写卡片</button>
+                <button type="button" className="btn btn-ghost" onClick={() => navigate({ name: 'library' })}>去书架</button>
+              </>
+            ) : (
               <button type="button" className="btn btn-ghost" onClick={() => setFilter('all')}>
                 看全部
               </button>
-            ) : null}
+            )}
           </EmptyState>
         ) : (
           <div>
@@ -546,6 +557,12 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
           setStudyPackOpen(false);
           if (nextAction === 'practice') navigate({ name: 'practice', scope: { kind: 'all' } });
         }}
+      />
+
+      <DedupCardsModal
+        open={dedupOpen}
+        onClose={() => setDedupOpen(false)}
+        onResolved={async () => { await Promise.all([load(), refreshOverview()]); }}
       />
 
       <Modal

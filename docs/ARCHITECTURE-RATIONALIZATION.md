@@ -86,6 +86,32 @@ BYOK API Key 由独立 `CredentialStore` 管理，可选择 `sessionStorage` 或
 
 `src/components/BeginnerGuideCard.tsx` 展示导入、启用卡片、开始回忆三步指引；用户可收起，状态保存为 `localStorage` 的 `fold.beginnerGuideDismissed`，达到入门进度后也会自动隐藏。
 
+## Wave 1–4：复习、整理与导入能力
+
+### Wave 1：挖空、标签与学习包
+
+`src/domain/cloze.ts` 解析 `{{...}}` 通用挖空和 `{{c1::答案::提示}}` 编号挖空，输出文本与挖空片段；`src/components/ClozeText.tsx` 根据揭示状态渲染遮罩或答案。`TagCount` 定义位于 `src/domain/types.ts`；`FoldRepository.listTags`、`updateCardTags` 和 `bulkUpdateCards` 提供标签计数、单卡标签更新及批量卡片操作，并由 `appService` 暴露给界面。
+
+`src/data/starter-packs.ts` 定义 6 组精选学习包。`src/domain/study-pack.ts` 使用 `fold-pack/1` 格式序列化与验证学习包数据；`src/components/StudyPackModal.tsx` 提供精选包导入、`.foldpack.json` 文件或 JSON 文本导入，以及导出入口。导入可保存为草稿或直接启用。
+
+### Wave 2：错题、计划、洞察与专注工具
+
+`src/domain/mistakes.ts` 从作答记录构建错题条目并生成 Markdown；`src/screens/Mistakes.tsx` 提供按原因、标签筛选和下载导出。`src/domain/study-plan.ts` 计算考试日期对应的每日新卡与复习建议，`src/components/ExamGoalCard.tsx` 展示倒计时、建议量并可应用每日配额。
+
+`src/domain/insights.ts` 构建 84 天复习记录热力图，`src/components/InsightsCard.tsx` 渲染热力图及掌握度和到期预测。`src/lib/speech.ts` 使用浏览器 `speechSynthesis` 生成语音，`src/components/SpeakButton.tsx` 提供开始、停止和语速切换；挖空题在答案未揭示时把题目转换为遮罩文本后再朗读。该功能依赖浏览器提供的 Web Speech API 和本地语音，不发起模型请求。`src/components/FocusTimerPill.tsx` 提供 15/25 分钟专注和 5 分钟短休预设，将完成的专注分钟数按本地日期写入 `localStorage`。
+
+### Wave 3：文本整理、阅读器与命令面板
+
+`src/domain/text-cleaner.ts` 将 HTML 转换为 Markdown，并清理页面噪声、引用标记及断行；`src/components/ImportModal.tsx` 和 `src/screens/Onboarding.tsx` 在导入流程调用清理逻辑。`src/domain/reader-toc.ts` 提取阅读目录，并持久化来源阅读进度和 14/16/18 px 字号；`src/screens/Reader.tsx` 提供目录跳转、进度恢复与字号控件。`src/domain/study-digest.ts` 将学习活动整理为 Markdown 周报。
+
+`src/App.tsx` 绑定全局 `Ctrl/⌘ + K`，`src/components/CommandPalette.tsx` 构建命令、来源和卡片搜索项，`src/domain/command-search.ts` 执行查询过滤。复习视图下卡片搜索项为空，以避免通过命令面板提前暴露题目内容。自由刷题在答案揭示后支持触屏滑动切卡；本轮未掌握卡片按 ID 去重后可单独重刷。
+
+### Wave 4：四选一速测与重复卡片归档
+
+`src/domain/quiz.ts` 提供从卡片答案生成选择项及构造四选一题目的纯领域函数，优先从同源或共享标签的卡片选择干扰项。`src/screens/Practice.tsx` 默认以主动回忆模式启动，支持切换「四选一速测」、使用 `1–4` 快捷键作答、统计本轮正确率并将错选卡纳入未掌握重刷队列；当可用词库不同答案不足 4 项时自动回退为主动回忆模式。选定选项前不向 DOM 暴露对错标记、参考答案或答案朗读按钮（A13），且所有模式与计数状态仅存内存（A36）。
+
+`src/domain/dedup.ts` 按规范化题目和相似度构造重复卡片组；`src/components/DedupCardsModal.tsx` 展示分组、推荐保留项并允许手动更换，`src/screens/Cards.tsx` 提供查重入口。确认后通过 `bulkUpdateCards` 将冗余卡片归档；归档保留历史修订、排期和复习记录，仅将卡片移出活动队列。卡片库和自由刷题界面也补充了新手空状态操作指引。
+
 ## 模型请求与学习不变量
 
 `src/services/llm.ts` 使用浏览器 `fetch` 接入 DeepSeek、OpenAI、OpenRouter、Ollama 和自定义 OpenAI 兼容端点，统一处理 SSE、JSON 响应、结构与逐字引文校验、取消和过期响应。目标端点必须允许当前源的 CORS。
@@ -109,11 +135,11 @@ Service Worker 严格只处理同源 `GET` 请求，跳过所有 `POST` 和跨�
 
 | 检查 | 命令 | 当前范围 |
 | --- | --- | --- |
-| 单元测试 | `npm test` → `vitest run` | 11 个文件、98 项测试 |
+| 单元测试 | `npm test` → `vitest run` | 22 个文件、169 项测试（Wave 4 落地后的基线） |
 | 类型检查 | `npm run typecheck` → `tsc --noEmit --pretty false` | `strict`、`noUnusedLocals`、`noUnusedParameters` |
 | 生产构建 | `npm run build` → `tsc --noEmit && vite build` | 生成 `dist/` |
-| E2E | `npm run test:e2e` → `playwright test` | Tier 1–5 共 146 项：140 项 Tier 1–4 + 6 项 Tier 5 |
+| E2E | `npm run test:e2e` → `playwright test` | Phase C 提交 `7eccc26` 的完整 Tier 1–5 基线：146 项（140 项 Tier 1–4 + 6 项 Tier 5） |
 
 E2E 运行前先构建。`playwright.config.ts` 使用 `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` 服务生产 `dist/`，默认使用 Chrome，可通过 `PW_CHANNEL` 指定通道。
 
-Tier 1–4 覆盖核心流程、边界、跨功能与完整旅程；`e2e/tier5-mainstream-beginner.spec.ts` 的六项覆盖免密钥课程、批量导入与搜索、阅读拆卡与草稿启用、洞察与指引收起、自由刷题只读隔离，以及 Manifest 和手机/桌面布局。自动化环境不注册 Service Worker，Manifest 检查不代表离线缓存生命周期验收。
+Wave 1–4 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后统一执行全量 E2E 回归。上述 146 项是 Phase C（提交 `7eccc26`）记录的完整验证基线，不代表 Wave 1–4 已完成全量 E2E 回归。Tier 1–4 覆盖核心流程、边界、跨功能与完整旅程；`e2e/tier5-mainstream-beginner.spec.ts` 的六项覆盖免密钥课程、批量导入与搜索、阅读拆卡与草稿启用、洞察与指引收起、自由刷题只读隔离，以及 Manifest 和手机/桌面布局。自动化环境不注册 Service Worker，Manifest 检查不代表离线缓存生命周期验收。

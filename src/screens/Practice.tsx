@@ -6,11 +6,14 @@ import { FocusTimerPill } from '@/components/FocusTimerPill';
 import { SpeakButton } from '@/components/SpeakButton';
 import { EmptyState, Loading } from '@/components/ui';
 import { hasCloze } from '@/domain/cloze';
+import { buildMultipleChoiceQuestion } from '@/domain/quiz';
 import type { LearningInsights, PracticeCardItem, PracticeScope, TagCount } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { stopSpeaking } from '@/lib/speech';
 import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
+
+type PracticeMode = 'recall' | 'quiz';
 
 export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const navigate = useApp((state) => state.navigate);
@@ -29,11 +32,18 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const [practiceSources, setPracticeSources] = useState<LearningInsights['practiceSources']>([]);
   const [practiceTags, setPracticeTags] = useState<TagCount[]>([]);
   const [cards, setCards] = useState<PracticeCardItem[]>([]);
+  const [quizPool, setQuizPool] = useState<PracticeCardItem[]>([]);
   const [index, setIndex] = useState(0);
+  const [mode, setMode] = useState<PracticeMode>('recall');
   const [revealed, setRevealed] = useState(false);
   const [recall, setRecall] = useState('');
+  const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [mastered, setMastered] = useState(0);
   const [requeued, setRequeued] = useState(0);
+  const [quizCorrectCount, setQuizCorrectCount] = useState(0);
+  const [quizAttemptCount, setQuizAttemptCount] = useState(0);
+  const [quizSkippedCount, setQuizSkippedCount] = useState(0);
+  const [quizSeed, setQuizSeed] = useState(0);
   const [missedCardIds, setMissedCardIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,19 +62,25 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     setMissedCardIds([]);
     touchStart.current = null;
     try {
-      const [insights, tags, rows] = await Promise.all([
+      const [insights, tags, rows, allActivePool] = await Promise.all([
         appService.learningInsights(),
         appService.listTags(),
         appService.listPracticeCards(currentScope),
+        currentScope.kind === 'all' ? Promise.resolve(null) : appService.listPracticeCards({ kind: 'all' }),
       ]);
       setPracticeSources(insights.practiceSources);
       setPracticeTags(tags);
       setCards(rows);
+      setQuizPool(allActivePool ?? rows);
       setIndex(0);
       setRevealed(false);
+      setSelectedChoiceId(null);
       setRecall('');
       setMastered(0);
       setRequeued(0);
+      setQuizCorrectCount(0);
+      setQuizAttemptCount(0);
+      setQuizSkippedCount(0);
     } catch (err) {
       setError(normalizeError(err).message);
     } finally {
@@ -75,8 +91,14 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   useEffect(() => { void load(); }, [load]);
 
   const currentCard = cards[index];
+  const quizQuestion = useMemo(
+    () => (mode === 'quiz' && currentCard ? buildMultipleChoiceQuestion(currentCard, quizPool, quizSeed + index) : null),
+    [mode, currentCard, quizPool, quizSeed, index],
+  );
+  const isQuizQuestion = mode === 'quiz' && quizQuestion !== null;
+  const selectedChoice = quizQuestion?.choices.find((choice) => choice.id === selectedChoiceId) ?? null;
   const finished = !loading && !error && cards.length > 0 && index >= cards.length;
-  const practicedCount = mastered + requeued;
+  const practicedCount = mastered + requeued + quizSkippedCount;
 
   useEffect(() => () => stopSpeaking(), [currentCard?.cardId, index, currentScope]);
 
@@ -90,6 +112,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     setMastered((count) => count + 1);
     setIndex((value) => value + 1);
     setRevealed(false);
+    setSelectedChoiceId(null);
     setRecall('');
   }, [currentCard, revealed]);
 
@@ -101,30 +124,94 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     setRequeued((count) => count + 1);
     setIndex((value) => value + 1);
     setRevealed(false);
+    setSelectedChoiceId(null);
     setRecall('');
   }, [currentCard, revealed]);
+
+  const skipCurrent = useCallback(() => {
+    if (!revealed || !currentCard) return;
+    touchStart.current = null;
+    setQuizSkippedCount((count) => count + 1);
+    setIndex((value) => value + 1);
+    setRevealed(false);
+    setSelectedChoiceId(null);
+    setRecall('');
+  }, [currentCard, revealed]);
+
+  const selectChoice = useCallback((choiceId: string) => {
+    if (!currentCard || !quizQuestion || selectedChoiceId !== null) return;
+    const choice = quizQuestion.choices.find((item) => item.id === choiceId);
+    if (!choice) return;
+    stopSpeaking();
+    touchStart.current = null;
+    setSelectedChoiceId(choiceId);
+    setRevealed(true);
+    setQuizAttemptCount((count) => count + 1);
+    if (choice.isCorrect) {
+      setQuizCorrectCount((count) => count + 1);
+    } else {
+      setMissedCardIds((ids) => ids.includes(currentCard.cardId) ? ids : [...ids, currentCard.cardId]);
+    }
+  }, [currentCard, quizQuestion, selectedChoiceId]);
+
+  const setPracticeMode = (nextMode: PracticeMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setSelectedChoiceId(null);
+    setRevealed(false);
+    setRecall('');
+    touchStart.current = null;
+    stopSpeaking();
+  };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"]')) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
-      if (event.key === ' ' && !revealed && currentCard) {
+      if (!currentCard) return;
+
+      if (isQuizQuestion) {
+        if (selectedChoiceId === null) {
+          if (/^[1-4]$/.test(event.key)) {
+            event.preventDefault();
+            const choice = quizQuestion?.choices[Number(event.key) - 1];
+            if (choice) selectChoice(choice.id);
+          }
+          return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          if (selectedChoice?.isCorrect) answerCurrent();
+          else requeueCurrent();
+        } else if (event.key === '1') {
+          event.preventDefault();
+          if (selectedChoice?.isCorrect) answerCurrent();
+          else skipCurrent();
+        } else if (event.key === '2') {
+          event.preventDefault();
+          requeueCurrent();
+        }
+        return;
+      }
+
+      if (event.key === ' ' && !revealed) {
         event.preventDefault();
         setRevealed(true);
-      } else if (event.key === '1' && revealed && currentCard) {
+      } else if (event.key === '1' && revealed) {
         event.preventDefault();
         answerCurrent();
-      } else if (event.key === '2' && revealed && currentCard) {
+      } else if (event.key === '2' && revealed) {
         event.preventDefault();
         requeueCurrent();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [answerCurrent, currentCard, requeueCurrent, revealed]);
+  }, [answerCurrent, currentCard, isQuizQuestion, quizQuestion, requeueCurrent, revealed, selectedChoice, selectedChoiceId, selectChoice, skipCurrent]);
 
   function restart() {
+    setQuizSeed((seed) => seed + 1);
     void load();
   }
 
@@ -137,14 +224,20 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     });
     if (missedCards.length === 0) return;
     // A36: a focused cram round only changes the in-memory queue.
+    setQuizSeed((seed) => seed + 1);
     setCards(missedCards);
     setIndex(0);
     setMastered(0);
     setRequeued(0);
+    setQuizCorrectCount(0);
+    setQuizAttemptCount(0);
+    setQuizSkippedCount(0);
     setRevealed(false);
+    setSelectedChoiceId(null);
     setRecall('');
     setMissedCardIds([]);
     touchStart.current = null;
+    stopSpeaking();
   }
 
   return (
@@ -157,6 +250,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
           <h1>自由刷题</h1>
           <div>{cards.length > 0 && !finished ? `第 ${index + 1} / ${cards.length} 题` : finished ? `已完成 ${practicedCount} 题` : ''}</div>
         </div>
+        {mode === 'quiz' && quizAttemptCount > 0 ? <span className="quiz-score-pill">正确率 {Math.round((quizCorrectCount / quizAttemptCount) * 100)}% · {quizCorrectCount}/{quizAttemptCount}</span> : null}
         <FocusTimerPill compact />
         <span className="chip chip-plain">自由刷题 · 不修改 SM-2 排期与今日复习额度</span>
       </header>
@@ -173,6 +267,10 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
           {practiceSources.map((source) => <option key={source.id} value={source.id}>{source.title}（{source.count}）</option>)}
         </select>
         <button type="button" className={`btn btn-sm ${shuffle ? 'btn-primary' : 'btn-ghost'}`} aria-pressed={shuffle} onClick={() => setShuffle((value) => !value)}>乱序</button>
+        <div className="practice-mode-toggle" aria-label="练习模式">
+          <button type="button" aria-pressed={mode === 'recall'} className={mode === 'recall' ? 'active' : ''} onClick={() => setPracticeMode('recall')}>主动回忆</button>
+          <button type="button" aria-pressed={mode === 'quiz'} className={mode === 'quiz' ? 'active' : ''} onClick={() => setPracticeMode('quiz')}>四选一速测</button>
+        </div>
       </div>
 
       <div className="practice-scroll">
@@ -184,16 +282,16 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
           <EmptyState icon={Layers} title="当前范围没有启用卡片" copy="切换练习范围，或先到卡片库收下草稿。">
             <button type="button" className="btn btn-primary" onClick={() => navigate({ name: 'cards' })}>去卡片库</button>
             {kind !== 'all' ? <button type="button" className="btn btn-ghost" onClick={() => { setKind('all'); setSourceId(''); setTag(''); }}>全部启用卡</button> : null}
+            <button type="button" className="btn btn-ghost" onClick={() => navigate({ name: 'today' })}>回到今日</button>
           </EmptyState>
         ) : finished ? (
           <div className="practice-summary">
             <h2>本轮完成</h2>
             <p>已练习 {practicedCount} 题 · 已掌握 {mastered} 题 · 再练一遍 {requeued} 题</p>
+            {mode === 'quiz' && quizAttemptCount > 0 ? <p>四选一正确率 {Math.round((quizCorrectCount / quizAttemptCount) * 100)}% · 答对 {quizCorrectCount}/{quizAttemptCount} 题 · 跳过 {quizSkippedCount} 题</p> : null}
             <div className="practice-controls">
               <button type="button" className="btn btn-primary" onClick={restart}>再来一轮</button>
-              {missedCardIds.length > 0 ? (
-                <button type="button" className="btn btn-ghost" onClick={redrillMissed}>只重刷本轮未掌握 ({missedCardIds.length})</button>
-              ) : null}
+              {missedCardIds.length > 0 ? <button type="button" className="btn btn-ghost" onClick={redrillMissed}>只重刷本轮未掌握 ({missedCardIds.length})</button> : null}
               <button type="button" className="btn btn-ghost" onClick={() => navigate({ name: 'today' })}>回到今日</button>
             </div>
           </div>
@@ -219,8 +317,10 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
               const dx = touch.clientX - start.x;
               const dy = touch.clientY - start.y;
               if (Math.abs(dx) >= 72 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-                if (dx > 0) answerCurrent();
-                else requeueCurrent();
+                if (dx > 0) {
+                  if (isQuizQuestion && selectedChoice && !selectedChoice.isCorrect) skipCurrent();
+                  else answerCurrent();
+                } else requeueCurrent();
               }
             }}
           >
@@ -229,42 +329,91 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
               {currentCard.sourceTitle ? <span className="chip chip-plain">{currentCard.sourceTitle}</span> : null}
               {currentCard.lapses > 0 ? <span className="chip chip-amber">遗忘 {currentCard.lapses} 次</span> : null}
             </div>
-            <div className="practice-question">
-              {hasCloze(currentCard.question)
-                ? <ClozeText text={currentCard.question} revealed={revealed} />
-                : currentCard.question}
-            </div>
-            <div className="practice-speech-row">
-              <SpeakButton key={`${currentCard.cardId}:${index}`} text={currentCard.question} clozeMasked={!revealed} label="朗读题目" />
-            </div>
-            {currentCard.tags?.length ? (
-              <div className="detail-tags-row practice-tags">
-                {currentCard.tags.map((item) => <span key={item} className="tag-chip">{item}</span>)}
-              </div>
-            ) : null}
-            <textarea className="textarea" aria-label="试着先写出要点（可选）" placeholder="试着先写出要点（可选）" rows={3} value={recall} onChange={(event) => setRecall(event.target.value)} />
-            {revealed ? (
+            {mode === 'quiz' && !quizQuestion ? <p className="quiz-fallback-note">当前词库不同答案不足 4 项，本题自动使用主动回忆模式</p> : null}
+            {isQuizQuestion ? (
               <>
-                <div className="practice-answer-box">
-                  <div className="practice-answer-head">
-                    <strong>参考答案</strong>
-                    <SpeakButton text={currentCard.answer} label="朗读答案" />
+                <div className="practice-question">
+                  {hasCloze(currentCard.question) ? <ClozeText text={currentCard.question} revealed={revealed} /> : currentCard.question}
+                </div>
+                <div className="practice-speech-row">
+                  <SpeakButton key={`${currentCard.cardId}:${index}:quiz`} text={currentCard.question} clozeMasked={!revealed} label="朗读题目" />
+                </div>
+                {currentCard.tags?.length ? <div className="detail-tags-row practice-tags">{currentCard.tags.map((item) => <span key={item} className="tag-chip">{item}</span>)}</div> : null}
+                {selectedChoiceId === null ? (
+                  <div className="quiz-choices">
+                    {quizQuestion.choices.map((choice, choiceIndex) => (
+                      <button key={choice.id} type="button" className="quiz-choice" onClick={() => selectChoice(choice.id)}>
+                        <span className="quiz-choice-label">{'ABCD'[choiceIndex]}</span>
+                        <span className="quiz-choice-text">{choice.text}</span>
+                        <kbd>{choiceIndex + 1}</kbd>
+                      </button>
+                    ))}
                   </div>
-                  <p>{currentCard.answer}</p>
-                  {currentCard.evidenceExcerpt ? <blockquote>{currentCard.evidenceExcerpt}</blockquote> : null}
-                </div>
-                <div className="practice-controls">
-                  <button type="button" className="btn btn-primary" onClick={answerCurrent}>已掌握 <kbd>1</kbd></button>
-                  <button type="button" className="btn btn-ghost" onClick={requeueCurrent}>再练一遍 <kbd>2</kbd></button>
-                </div>
+                ) : (
+                  <>
+                    <div className="quiz-choices" aria-label="答题结果">
+                      {quizQuestion.choices.map((choice, choiceIndex) => (
+                        <button
+                          key={choice.id}
+                          type="button"
+                          disabled
+                          aria-pressed={choice.id === selectedChoiceId}
+                          className={`quiz-choice${choice.isCorrect ? ' correct' : choice.id === selectedChoiceId ? ' wrong' : ' dimmed'}`}
+                        >
+                          <span className="quiz-choice-label">{'ABCD'[choiceIndex]}</span>
+                          <span className="quiz-choice-text">{choice.text}</span>
+                          <kbd>{choiceIndex + 1}</kbd>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="practice-answer-box">
+                      <div className="practice-answer-head"><strong>参考答案</strong><SpeakButton text={currentCard.answer} label="朗读答案" /></div>
+                      <p>{currentCard.answer}</p>
+                      {currentCard.evidenceExcerpt ? <blockquote>{currentCard.evidenceExcerpt}</blockquote> : null}
+                    </div>
+                    <div className="practice-controls">
+                      {selectedChoice?.isCorrect ? (
+                        <>
+                          <button type="button" className="btn btn-primary" onClick={answerCurrent}>下一题 <kbd>Enter</kbd></button>
+                          <button type="button" className="btn btn-ghost" onClick={requeueCurrent}>再练一遍 <kbd>2</kbd></button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className="btn btn-primary" onClick={requeueCurrent}>加入末尾重练 <kbd>Enter</kbd></button>
+                          <button type="button" className="btn btn-ghost" onClick={skipCurrent}>跳过进入下一题 <kbd>1</kbd></button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
               </>
             ) : (
-              <div className="practice-controls">
-                <button type="button" className="btn btn-primary" onClick={() => setRevealed(true)}>显示参考答案 <kbd>Space</kbd></button>
-              </div>
+              <>
+                <div className="practice-question">
+                  {hasCloze(currentCard.question) ? <ClozeText text={currentCard.question} revealed={revealed} /> : currentCard.question}
+                </div>
+                <div className="practice-speech-row"><SpeakButton key={`${currentCard.cardId}:${index}`} text={currentCard.question} clozeMasked={!revealed} label="朗读题目" /></div>
+                {currentCard.tags?.length ? <div className="detail-tags-row practice-tags">{currentCard.tags.map((item) => <span key={item} className="tag-chip">{item}</span>)}</div> : null}
+                <textarea className="textarea" aria-label="试着先写出要点（可选）" placeholder="试着先写出要点（可选）" rows={3} value={recall} onChange={(event) => setRecall(event.target.value)} />
+                {revealed ? (
+                  <>
+                    <div className="practice-answer-box">
+                      <div className="practice-answer-head"><strong>参考答案</strong><SpeakButton text={currentCard.answer} label="朗读答案" /></div>
+                      <p>{currentCard.answer}</p>
+                      {currentCard.evidenceExcerpt ? <blockquote>{currentCard.evidenceExcerpt}</blockquote> : null}
+                    </div>
+                    <div className="practice-controls">
+                      <button type="button" className="btn btn-primary" onClick={answerCurrent}>已掌握 <kbd>1</kbd></button>
+                      <button type="button" className="btn btn-ghost" onClick={requeueCurrent}>再练一遍 <kbd>2</kbd></button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="practice-controls"><button type="button" className="btn btn-primary" onClick={() => setRevealed(true)}>显示参考答案 <kbd>Space</kbd></button></div>
+                )}
+                <p className="practice-swipe-hint">揭示后可右滑已掌握 / 左滑再练一遍</p>
+                <p className="practice-kbd-hint">快捷键：空格揭示 · 1 已掌握 · 2 再练一遍</p>
+              </>
             )}
-            <p className="practice-swipe-hint">揭示后可右滑已掌握 / 左滑再练一遍</p>
-            <p className="practice-kbd-hint">快捷键：空格揭示 · 1 已掌握 · 2 再练一遍</p>
           </article>
         ) : null}
       </div>

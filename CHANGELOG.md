@@ -23,9 +23,17 @@
 
 ### 验证基线
 
-- `npm test`（Vitest）：11 个测试文件、98 项测试。
+- `npm test`（Vitest）：22 个测试文件、169 项测试（Wave 4 落地后的基线）。
 - `npm run typecheck`（`tsc --noEmit --pretty false`）：启用严格类型及未使用变量/参数检查。
-- `npm run test:e2e`（Playwright）：生产 `vite preview` 服务 `dist/`，覆盖 Tier 1–5 共 146 项（Tier 1–4 为 140 项，Tier 5 新手主流程为 6 项）；运行前先执行 `npm run build`。
+- `npm run build`：执行 `tsc --noEmit && vite build`。
+- `npm run test:e2e`（Playwright）：完整 Tier 1–5 验证基线为 146 项（Tier 1–4 为 140 项，Tier 5 为 6 项），位于 Phase C 提交 `7eccc26`。Wave 1–4 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。
+
+### Wave 1–4：学习工作流扩展
+
+- **Wave 1**：增加 `{{...}}` 与 `{{c1::答案::提示}}` 挖空解析及题面遮罩；支持卡片标签统计、筛选、编辑和多选批量操作；提供 6 组精选学习包与 `.foldpack.json`（`fold-pack/1`）导入导出。
+- **Wave 2**：增加可筛选并导出 Markdown 的错题本、考试倒计时与每日配额建议、84 天复习热力图、基于浏览器 Web Speech API 的朗读，以及专注/短休计时器。挖空答案未揭示时，朗读使用遮罩文本。
+- **Wave 3**：增加网页 HTML 转 Markdown 与网页噪声清洗、阅读器目录/进度记忆/14·16·18 px 字号切换、Markdown 学习周报，以及 `Ctrl/⌘ + K` 全局命令面板。复习页不加入卡片搜索项；自由刷题增加揭示后滑动切卡与本轮未掌握卡片去重重刷。
+- **Wave 4**：增加四选一速测领域逻辑，包括挖空答案提取和同源/同标签干扰项选择；增加重复卡片分组、保留项选择与非破坏性归档清理，并优化卡片库和自由刷题的空状态引导。`src/screens/Practice.tsx` 已接入「主动回忆 / 四选一速测」模式切换、`1–4` 快捷键、实时正确率与错题回流重练（答案不足 4 项时自动回退为主动回忆），全程遵守 A13 答前盲测与 A36 只读隔离。
 
 ## 旧版 tack 历史
 
