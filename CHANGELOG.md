@@ -23,12 +23,12 @@
 
 ### 验证基线
 
-- `npm test`（Vitest）：28 个测试文件、305 项测试（Wave 7 落地后的基线）。
+- `npm test`（Vitest）：31 个测试文件、330 项测试（Wave 8 落地后的基线）。
 - `npm run typecheck`（`tsc --noEmit --pretty false`）：启用严格类型及未使用变量/参数检查。
 - `npm run build`：执行 `tsc --noEmit && vite build`。
-- `npm run test:e2e`（Playwright）：完整 Tier 1–5 验证基线为 146 项（Tier 1–4 为 140 项，Tier 5 为 6 项），位于 Phase C 提交 `7eccc26`。Wave 1–7 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。
+- `npm run test:e2e`（Playwright）：完整 Tier 1–5 验证基线为 146 项（Tier 1–4 为 140 项，Tier 5 为 6 项），位于 Phase C 提交 `7eccc26`。Wave 1–8 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。
 
-### Wave 1–7：学习工作流扩展与加固
+### Wave 1–8：学习工作流扩展与加固
 
 - **Wave 1**：增加 `{{...}}` 与 `{{c1::答案::提示}}` 挖空解析及题面遮罩；支持卡片标签统计、筛选、编辑和多选批量操作；提供 6 组精选学习包与 `.foldpack.json`（`fold-pack/1`）导入导出。
 - **Wave 2**：增加可筛选并导出 Markdown 的错题本、考试倒计时与每日配额建议、84 天复习热力图、基于浏览器 Web Speech API 的朗读，以及专注/短休计时器。挖空答案未揭示时，朗读使用遮罩文本。
@@ -37,6 +37,7 @@
 - **Wave 5**：完成 13 个页面与重型弹窗的 `React.lazy` 代码拆分及 `ChunkErrorBoundary` 恢复边界，主入口从 `464.15 kB` 降至 `186.95 kB`（gzip `61.13 kB`）；修复 Waves 1–4 对抗审计发现的 5 项 P1 与 4 项 P2 问题（挖空提示防剧透与未闭合 `{{` 遮罩、`text-cleaner.ts` 线性扫描与 50 万字符上限、学习包 500 卡上限与 Map 索引、命令面板在练习/引导视图防剧透、异步加载过期响应防护、IME 与弹窗热键防护、专注计时器墙上时钟防休眠漂移、学习包/错题本/周报分享导出密钥脱敏）；新增 6 项学习里程碑进度条、易混卡片并排盲测对比弹窗与自由刷题免手「自动跟读」。
 - **Wave 6**：新增实时制卡质量体检（`card-linter.ts`、`CardLintHints`），接入卡片库手写弹窗与卡片详情编辑；新增离线可打印 A4 复习速查单/考前默写卷（`print-sheet.ts`、`PrintSheetModal`，懒加载 chunk `6.76 kB`），支持从卡片库、多选与错题本导出/预览并按 A13 分离答案附页且全字段转义脱敏；新增只读记忆留存率、近 7/30 天趋势、四档评分分布与最佳学习时段洞察（`retention.ts`、`InsightsCard`）；修复 Wave 5 回归审计确认的 2 项 P1 与 3 项 P2 问题（跨挖空提示比对整题答案、语音出错暂停自动跟读不推进计数、自动跟读范围引用同步、懒加载重试重建包装器与弹窗加载期 `Escape`/遮罩保护），主入口体积保持 `189.24 kB`（gzip `62.00 kB`）。
 - **Wave 7**：正式复习评级栏新增 `fold-sm2e-1` 精确下次间隔预览（`previewScheduleGrades` / `formatIntervalLabel`、`RatingDock`）；复习页新增持久化专注模式（`fold.reviewZenMode`、`data-review-zen="1"`，`ReviewHeader` / `Review` / `base.css`）；自由刷题新增浏览器本地自定义突击预设（`cram-presets.ts`、`fold.cramPresets.v1`，上限 12 条，严格遵守 A13/A36）；卡片库新增懒加载整库体检弹窗 `DeckHealthModal`（chunk `3.95 kB` / gzip `1.87 kB`，扫描最多 200 张未归档卡片并支持一键跳转修改，只读不改排期）；同步修复 Wave 6 回归审计全部 3 项问题（`retention.ts` 按配置 IANA 时区 `state.study.timezone` 分组统计、过滤非法评分值、`PrintSheetModal` 卸载清理 Blob URL 与定时器），主入口构建体积 `190.15 kB`（gzip `62.36 kB`）。
+- **Wave 8**：新增浏览器本地备份安全守护（`backup-guard.ts`、`fold.backupGuard.v1`，接入今日页提醒横幅与设置数据页，严格遵守 A36，chunk `2.58 kB` / gzip `1.22 kB`）；卡片详情页新增「生成反向卡」弹窗（`card-flip.ts`、`CardDetail.tsx`，支持挖空展开警告、实时体检与重复检查，可存草稿或直接入队）；错题本新增「顽固卡雷达」（`leech.ts`、`Mistakes.tsx`，结合遗忘/判错与质量规则给出拆分/改写/暂停建议并支持跳转或暂停减负）；同步修复 Wave 7 回归审计全部 3 项问题（`RatingDock` 优先拦截输入框内 `Ctrl/⌘+Enter`、`Review` 确认页清理 `data-review-zen`、`cram-presets` 读取去重再限 12 条），主入口构建体积 `190.24 kB`（gzip `62.40 kB`）。
 
 ## 旧版 tack 历史
 

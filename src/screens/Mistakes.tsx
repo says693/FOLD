@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Download, Dumbbell, ExternalLink, Save } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowLeft, Download, Dumbbell, ExternalLink, Pause, PenLine, Save } from 'lucide-react';
 
 import { ClozeText } from '@/components/ClozeText';
 import type { PrintSheetCard } from '@/domain/print-sheet';
 import { exportMistakeNotebookMarkdown } from '@/domain/mistakes';
+import { detectLeeches, type LeechAction } from '@/domain/leech';
 import type { MistakeEntry, TagCount } from '@/domain/types';
 import { hasCloze, stripClozeToPlainAnswer } from '@/domain/cloze';
 import { normalizeError } from '@/lib/errors';
@@ -21,9 +22,16 @@ const filters: Array<{ value: MistakeReason; label: string }> = [
   { value: 'wrong', label: 'AI 判错' },
 ];
 
+const actionLabel: Record<LeechAction, string> = {
+  split: '建议拆分',
+  rewrite: '建议改写',
+  pause: '建议暂停',
+};
+
 export function MistakesScreen() {
   const navigate = useApp((state) => state.navigate);
   const toast = useApp((state) => state.toast);
+  const refreshOverview = useApp((state) => state.refreshOverview);
   const [reason, setReason] = useState<MistakeReason>('all');
   const [tag, setTag] = useState('');
   const [mistakes, setMistakes] = useState<MistakeEntry[]>([]);
@@ -34,6 +42,10 @@ export function MistakesScreen() {
   const [loadError, setLoadError] = useState('');
   const [savingCardId, setSavingCardId] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
+  const [pausingCardId, setPausingCardId] = useState<string | null>(null);
+  const [pausedIds, setPausedIds] = useState<Record<string, boolean>>({});
+  const [leechExpanded, setLeechExpanded] = useState(false);
+  const leechReport = useMemo(() => detectLeeches(mistakes), [mistakes]);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,6 +117,21 @@ export function MistakesScreen() {
     }
   }, [notes, toast]);
 
+  async function pauseLeech(cardId: string) {
+    if (pausingCardId !== null || pausedIds[cardId]) return;
+    setPausingCardId(cardId);
+    try {
+      await appService.pauseCard(cardId, '顽固卡暂停整理');
+      setPausedIds((current) => ({ ...current, [cardId]: true }));
+      await refreshOverview();
+      toast('success', '已暂停减负', '卡片已移出复习队列，历史记录与错题复盘仍完整保留。');
+    } catch (error) {
+      toast('error', '暂停失败', normalizeError(error).message);
+    } finally {
+      setPausingCardId(null);
+    }
+  }
+
   return (
     <div className="mistakes-screen">
       <div className="mistakes-head">
@@ -170,6 +197,63 @@ export function MistakesScreen() {
       {!loading && loadError ? <p className="mistakes-empty" role="alert">{loadError}</p> : null}
       {!loading && !loadError && mistakes.length === 0 ? (
         <p className="mistakes-empty">暂无错题记录</p>
+      ) : null}
+
+      {!loading && !loadError && leechReport.totalLeeches > 0 ? (
+        <section className="leech-radar-panel" aria-label="顽固卡雷达">
+          <div className="leech-radar-head">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <h2>顽固卡雷达</h2>
+            <span className="chip chip-amber">
+              共 {leechReport.totalLeeches} 张{leechReport.criticalCount > 0 ? ` · 严重 ${leechReport.criticalCount} 张` : ''}
+            </span>
+            <p>反复遗忘或答错的卡片，建议改写、拆分，或暂时暂停，减轻复习负担。</p>
+          </div>
+          <div className="leech-radar-list">
+            {(leechExpanded ? leechReport.items : leechReport.items.slice(0, 5)).map((item) => (
+              <article className="leech-row" key={item.entry.cardId}>
+                <div className="leech-row-head">
+                  <strong>{item.entry.conceptName}</strong>
+                  <span className={`chip ${item.severity === 'critical' ? 'chip-danger' : 'chip-amber'}`}>
+                    {item.severity === 'critical' ? '严重' : '关注'}
+                  </span>
+                  <span className="chip chip-plain">{actionLabel[item.recommendedAction]}</span>
+                </div>
+                <p className="leech-row-meta">{item.reasons.join(' · ')}</p>
+                <p className="leech-row-advice">{item.advice}</p>
+                <div className="leech-row-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-subtle"
+                    onClick={() => navigate({ name: 'card', cardId: item.entry.cardId })}
+                  >
+                    <PenLine size={13} aria-hidden="true" />
+                    去改写
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={pausedIds[item.entry.cardId] || pausingCardId === item.entry.cardId}
+                    onClick={() => void pauseLeech(item.entry.cardId)}
+                  >
+                    <Pause size={13} aria-hidden="true" />
+                    {pausedIds[item.entry.cardId] ? '已暂停' : pausingCardId === item.entry.cardId ? '正在暂停…' : '暂停减负'}
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+          {leechReport.items.length > 5 ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              aria-expanded={leechExpanded}
+              onClick={() => setLeechExpanded((expanded) => !expanded)}
+            >
+              {leechExpanded ? '收起多余顽固卡' : `展开全部 ${leechReport.items.length} 张`}
+            </button>
+          ) : null}
+        </section>
       ) : null}
 
       <div className="mistakes-list">

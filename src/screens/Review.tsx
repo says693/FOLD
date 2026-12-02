@@ -88,10 +88,10 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
   const dockActive = status === 'feedback' || status === 'awaiting_self';
 
   useEffect(() => {
-    if (zenMode && task) document.documentElement.dataset.reviewZen = '1';
+    if (zenMode && task && !result) document.documentElement.dataset.reviewZen = '1';
     else delete document.documentElement.dataset.reviewZen;
     return () => { delete document.documentElement.dataset.reviewZen; };
-  }, [zenMode, task]);
+  }, [zenMode, task, result]);
 
   function toggleZen() {
     const next = !zenMode;

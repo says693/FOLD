@@ -89,6 +89,39 @@ describe('saved cram presets', () => {
     expect(presets.at(-1)?.name).toBe('Preset 3');
   });
 
+  it('deduplicates stored ids before enforcing the 12-item cap', () => {
+    const stored = Array.from({ length: MAX_CRAM_PRESETS + 1 }, (_, index) => ({
+      id: index === 1 ? 'preset-0' : `preset-${index}`,
+      name: `Preset ${index}`,
+      scope: { kind: 'all' },
+      mode: 'recall',
+      createdAt: '2026-01-01',
+    }));
+    storage.setItem(CRAM_PRESETS_STORAGE_KEY, JSON.stringify(stored));
+
+    const presets = loadCramPresets();
+    expect(presets).toHaveLength(MAX_CRAM_PRESETS);
+    expect(presets.filter((preset) => preset.id === 'preset-0')).toHaveLength(1);
+    expect(presets.map((preset) => preset.id)).not.toContain('preset-1');
+    expect(presets.at(-1)?.id).toBe('preset-12');
+  });
+
+  it('deduplicates stored names case-insensitively before enforcing the 12-item cap', () => {
+    const stored = Array.from({ length: MAX_CRAM_PRESETS + 1 }, (_, index) => ({
+      id: `preset-${index}`,
+      name: index === 1 ? 'PRESET 0' : `Preset ${index}`,
+      scope: { kind: 'all' },
+      mode: 'recall',
+      createdAt: '2026-01-01',
+    }));
+    storage.setItem(CRAM_PRESETS_STORAGE_KEY, JSON.stringify(stored));
+
+    const presets = loadCramPresets();
+    expect(presets).toHaveLength(MAX_CRAM_PRESETS);
+    expect(presets.map((preset) => preset.id)).not.toContain('preset-1');
+    expect(presets.at(-1)?.id).toBe('preset-12');
+  });
+
   it('deletes a matching preset and leaves others in order', () => {
     const first = save('First')[0];
     save('Second');

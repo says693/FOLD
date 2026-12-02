@@ -38,15 +38,16 @@ export function RatingDock({
     function onKey(event: KeyboardEvent) {
       if (busy || modalOpen || event.altKey || event.isComposing) return;
       const shortcut = event.ctrlKey || event.metaKey;
+      const target = event.target;
+      const inField = target instanceof HTMLElement &&
+        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+      if (inField) return;
       if (shortcut && event.key === 'Enter' && canGrade) {
         event.preventDefault();
         onConfirm();
         return;
       }
-      const target = event.target;
-      const inField = target instanceof HTMLElement &&
-        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
-      if (inField || shortcut) return;
+      if (shortcut) return;
       const selected = GRADES.find((value) => String(value) === event.key);
       if (selected !== undefined) {
         event.preventDefault();

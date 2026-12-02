@@ -5634,3 +5634,267 @@ textarea.mistake-note-box,
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Wave 8: backup reminders, reversible cards, and the leech radar. */
+.backup-reminder-strip,
+.backup-reminder-copy,
+.backup-reminder-actions,
+.flip-modal-warning,
+.flip-modal-dup,
+.flip-modal-fields,
+.flip-modal-actions,
+.leech-radar-panel,
+.leech-radar-head,
+.leech-radar-list,
+.leech-row,
+.leech-row-head,
+.leech-row-meta,
+.leech-row-advice,
+.leech-row-actions {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.backup-reminder-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.backup-reminder-strip[data-level='warn'] {
+  border-color: color-mix(in srgb, var(--amber) 44%, var(--line));
+  background: color-mix(in srgb, var(--amber-soft) 55%, var(--surface));
+}
+
+.backup-reminder-strip > svg {
+  flex: 0 0 auto;
+  color: var(--amber);
+}
+
+.backup-reminder-copy {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 3px;
+  color: var(--text-2);
+}
+
+.backup-reminder-copy strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.backup-reminder-actions,
+.flip-modal-actions,
+.leech-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.backup-reminder-actions .btn,
+.flip-modal-actions .btn,
+.leech-row-actions .btn,
+.leech-radar-panel > .btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.flip-modal-warning,
+.flip-modal-dup {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 38%, var(--line));
+  border-radius: var(--radius);
+  background: var(--amber-soft);
+  color: var(--text);
+}
+
+.flip-modal-dup {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
+  background: var(--danger-soft);
+}
+
+.flip-modal-fields,
+.leech-radar-panel,
+.leech-radar-list,
+.leech-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.flip-modal-fields .field,
+.flip-modal-fields .input,
+.flip-modal-fields .textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.flip-modal-fields .field-label {
+  color: var(--text-2);
+}
+
+.flip-modal-fields .card-lint-ok {
+  color: color-mix(in srgb, var(--jade) 80%, var(--text));
+}
+
+.flip-modal-fields .card-lint-item p {
+  color: var(--text-2);
+}
+
+.flip-modal-actions {
+  justify-content: flex-end;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.leech-radar-panel {
+  flex: 0 0 auto;
+  margin: 0 22px 16px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--amber) 36%, var(--line));
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.leech-radar-head,
+.leech-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.leech-radar-head > svg {
+  flex: 0 0 auto;
+  color: var(--amber);
+}
+
+.leech-radar-head h2 {
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  line-height: 1.35;
+}
+
+.leech-radar-head p {
+  flex-basis: 100%;
+  color: var(--text-2);
+}
+
+.leech-radar-head .chip,
+.leech-row-head .chip {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  font-size: 11px;
+}
+
+.leech-row {
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+}
+
+.leech-row-head > strong {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+}
+
+.leech-row-head .chip-plain {
+  color: var(--text-2);
+}
+
+.leech-radar-head .chip-amber,
+.leech-row-head .chip-amber {
+  color: color-mix(in srgb, var(--amber) 75%, var(--text));
+}
+
+.leech-row-meta {
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.leech-row-advice {
+  color: var(--text);
+}
+
+.leech-row-actions {
+  margin-top: 3px;
+}
+
+.leech-radar-panel > .btn {
+  justify-self: start;
+}
+
+@media (max-width: 720px) {
+  .backup-reminder-strip {
+    align-items: flex-start;
+    gap: 9px;
+  }
+
+  .backup-reminder-actions {
+    flex: 1 1 100%;
+  }
+
+  .leech-row-head > strong {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 600px) {
+  .leech-radar-panel {
+    margin-inline: 12px;
+    padding: 12px;
+  }
+}
+
+@media (max-width: 380px) {
+  .backup-reminder-strip,
+  .leech-row {
+    padding: 10px;
+  }
+
+  .backup-reminder-actions .btn,
+  .flip-modal-actions .btn,
+  .leech-row-actions .btn {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backup-reminder-strip,
+  .backup-reminder-strip *,
+  .flip-modal-warning,
+  .flip-modal-dup,
+  .flip-modal-fields,
+  .flip-modal-fields *,
+  .flip-modal-actions,
+  .flip-modal-actions *,
+  .leech-radar-panel,
+  .leech-radar-panel * {
+    scroll-behavior: auto;
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

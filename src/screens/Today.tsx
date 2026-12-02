@@ -4,13 +4,21 @@ import {
   BookOpen,
   CalendarDays,
   CircleAlert,
+  Download,
   FileText,
   GraduationCap,
   ListChecks,
+  ShieldAlert,
   Sparkles,
   TrendingUp,
 } from 'lucide-react';
 
+import {
+  evaluateBackupReminder,
+  loadBackupGuardState,
+  recordBackupExport,
+  snoozeBackupReminder,
+} from '@/domain/backup-guard';
 import type { BlockedConcept, LearningInsights, QueuePreview } from '@/domain/types';
 import { computeStudyMilestones } from '@/domain/milestones';
 import { exportStudyDigestMarkdown } from '@/domain/study-digest';
@@ -31,6 +39,11 @@ import { appService } from '@/services/app-service';
 import { downloadText } from '@/services/files';
 import { normalizeError } from '@/lib/errors';
 import { useApp } from '@/store';
+
+function todayFileStamp(): string {
+  const date = new Date();
+  return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
+}
 
 function Seal({ due, served }: { due: number; served: number }) {
   const radius = 52;
@@ -73,6 +86,8 @@ export function TodayScreen() {
   const toast = useApp((state) => state.toast);
   const [preview, setPreview] = useState<QueuePreview | null>(null);
   const [insights, setInsights] = useState<LearningInsights | null>(null);
+  const [backupState, setBackupState] = useState(() => loadBackupGuardState());
+  const [backingUp, setBackingUp] = useState(false);
   const loadRevision = useRef(0);
 
   const load = useCallback(async () => {
@@ -102,10 +117,19 @@ export function TodayScreen() {
   const newLimit = overview?.newLimit ?? 10;
   const reviewLimit = overview?.reviewLimit ?? 50;
   const reviewRemaining = Math.max(0, reviewLimit - served);
+  const totalReviews = insights?.retention?.totalReviews ?? Math.max(
+    completed,
+    insights?.heatmap.reduce((sum, day) => sum + day.count, 0) ?? 0,
+  );
+  const backupReminder = evaluateBackupReminder({
+    activeCards: overview?.activeCards ?? insights?.activeCardCount ?? 0,
+    totalReviews,
+    state: backupState,
+  });
   const milestoneSummary = insights ? computeStudyMilestones({
     activeCards: overview?.activeCards ?? insights.activeCardCount,
     masteredCards: insights.mastery.mastered,
-    totalReviews: Math.max(completed, insights.heatmap.reduce((sum, day) => sum + day.count, 0)),
+    totalReviews,
     streakDays: overview?.streakDays ?? 0,
     completedToday: completed,
     dueCount: due,
@@ -144,6 +168,32 @@ export function TodayScreen() {
     } catch (error) {
       toast('error', '学习周报导出失败', normalizeError(error).message);
     }
+  }
+
+  async function quickBackupJson() {
+    if (backingUp) return;
+    setBackingUp(true);
+    try {
+      const result = await appService.exportJsonSnapshot();
+      const filename = `fold-cards-${todayFileStamp()}.json`;
+      if (typeof result.content !== 'string' || !downloadText(
+        filename,
+        result.content,
+        'application/json;charset=utf-8',
+      )) {
+        throw new Error('当前环境无法下载文件。');
+      }
+      setBackupState(recordBackupExport(overview?.activeCards ?? insights?.activeCardCount ?? 0));
+      toast('success', 'JSON 快照已备份', '学习数据已下载到本地。');
+    } catch (error) {
+      toast('error', 'JSON 快照备份失败', normalizeError(error).message);
+    } finally {
+      setBackingUp(false);
+    }
+  }
+
+  function snoozeBackup() {
+    setBackupState(snoozeBackupReminder(7));
   }
 
   let heroTitle;
@@ -342,6 +392,25 @@ export function TodayScreen() {
               >
                 去配置
               </button>
+            </div>
+          ) : null}
+
+          {backupReminder.shouldRemind ? (
+            <div className="backup-reminder-strip" data-level={backupReminder.level} role="region" aria-label="学习数据备份提醒">
+              <ShieldAlert size={16} aria-hidden="true" />
+              <div className="backup-reminder-copy">
+                <strong>{backupReminder.title}</strong>
+                <span>{backupReminder.detail}</span>
+              </div>
+              <div className="backup-reminder-actions">
+                <button type="button" className="btn btn-sm btn-primary" disabled={backingUp} onClick={() => void quickBackupJson()}>
+                  <Download size={13} aria-hidden="true" />
+                  {backingUp ? '正在备份…' : '一键备份 JSON'}
+                </button>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={backingUp} onClick={snoozeBackup}>
+                  7 天后再提醒
+                </button>
+              </div>
             </div>
           ) : null}
 

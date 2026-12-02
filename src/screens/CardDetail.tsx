@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   BookOpen,
   Check,
   FileWarning,
@@ -13,6 +14,7 @@ import {
 import { Modal } from '@/components/Modal';
 import { CardLintHints } from '@/components/CardLintHints';
 import { ErrorState, Loading, Spinner } from '@/components/ui';
+import { buildReversedCardDraft, isDuplicateReversedCard } from '@/domain/card-flip';
 import type { CardDetail, ExerciseOrigin } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import {
@@ -56,6 +58,19 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [newTag, setNewTag] = useState('');
+  const [flipOpen, setFlipOpen] = useState(false);
+  const [flipConcept, setFlipConcept] = useState('');
+  const [flipQuestion, setFlipQuestion] = useState('');
+  const [flipAnswer, setFlipAnswer] = useState('');
+  const [flipWarning, setFlipWarning] = useState<string | null>(null);
+  const [existingQuestions, setExistingQuestions] = useState<string[]>([]);
+  const [flipBusy, setFlipBusy] = useState(false);
+  const [flipError, setFlipError] = useState<string | null>(null);
+  const flipSeqRef = useRef(0);
+  const flipDuplicate = useMemo(
+    () => isDuplicateReversedCard(flipQuestion, existingQuestions),
+    [flipQuestion, existingQuestions],
+  );
 
   const applyDetail = useCallback((next: CardDetail) => {
     setDetail(next);
@@ -82,6 +97,82 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => () => {
+    flipSeqRef.current += 1;
+  }, []);
+
+  function closeFlipModal() {
+    flipSeqRef.current += 1;
+    setFlipOpen(false);
+  }
+
+  async function openFlipModal() {
+    if (!detail || flipBusy) return;
+    const { summary } = detail;
+    const current = detail.revisions[0];
+    const built = buildReversedCardDraft({
+      conceptName: summary.conceptName,
+      question: current?.question ?? summary.question,
+      answer: current?.answer ?? summary.answerPreview,
+      tags: summary.tags,
+    });
+    if (!built.ok) {
+      toast('error', '无法生成反向卡', built.error);
+      return;
+    }
+    setFlipConcept(built.draft.conceptName);
+    setFlipQuestion(built.draft.question);
+    setFlipAnswer(built.draft.answer);
+    setFlipWarning(built.draft.warning);
+    setFlipError(null);
+    setExistingQuestions([]);
+    setFlipOpen(true);
+    const seq = ++flipSeqRef.current;
+    try {
+      const cards = await appService.listCards();
+      if (seq !== flipSeqRef.current) return;
+      setExistingQuestions(cards.filter((card) => card.status !== 'archived').map((card) => card.question));
+    } catch (err) {
+      if (seq !== flipSeqRef.current) return;
+      setFlipError(`重复题面检查失败：${normalizeError(err).message}`);
+    }
+  }
+
+  async function submitFlip(autoAccept: boolean) {
+    if (!detail || flipBusy) return;
+    if (!flipQuestion.trim() || !flipAnswer.trim()) {
+      setFlipError('题目与答案都不能为空。');
+      return;
+    }
+    const { summary } = detail;
+    const current = detail.revisions[0];
+    setFlipBusy(true);
+    setFlipError(null);
+    try {
+      const created = await appService.createCardDraft({
+        conceptName: flipConcept.trim() || `${summary.conceptName}（反向）`,
+        question: flipQuestion.trim(),
+        answer: flipAnswer.trim(),
+        evidenceChunkId: detail.evidence?.id ?? null,
+        evidenceExcerpt: current?.evidenceExcerpt ?? '',
+        exerciseOrigin: current?.exerciseOrigin ?? summary.exerciseOrigin,
+        originNote: '由原卡反转生成',
+        mode: summary.mode,
+        // CardSummary currently omits sessionId; retain it when supplied by the service.
+        sessionId: 'sessionId' in summary && typeof summary.sessionId === 'string' ? summary.sessionId : null,
+        tags: summary.tags,
+      });
+      if (autoAccept) await appService.acceptCard(created.summary.id);
+      await refreshOverview();
+      closeFlipModal();
+      toast('success', '已创建反向卡', autoAccept ? '反向卡已加入复习队列。' : '反向卡已存为草稿，可稍后编辑并加入复习队列。');
+    } catch (err) {
+      setFlipError(normalizeError(err).message);
+    } finally {
+      setFlipBusy(false);
+    }
+  }
 
   async function saveEdit() {
     if (!detail || busy) return;
@@ -338,6 +429,17 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
               >
                 {busy === 'pause' ? <Spinner size={12} /> : <Pause size={12} />}
                 暂停
+              </button>
+            ) : null}
+            {canEdit ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={Boolean(busy) || flipBusy}
+                onClick={() => void openFlipModal()}
+              >
+                <ArrowLeftRight size={13} />
+                生成反向卡
               </button>
             ) : null}
             {summary.status !== 'archived' ? (
@@ -635,6 +737,70 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
           </span>
         </div>
       </div>
+
+      <Modal
+        open={flipOpen}
+        title="生成反向问答卡"
+        subtitle="互换当前卡片的题目与答案，创建前可自由微调。"
+        onClose={closeFlipModal}
+        wide
+      >
+        {flipWarning ? <div className="flip-modal-warning">{flipWarning}</div> : null}
+        {flipDuplicate ? (
+          <div className="flip-modal-dup" role="status">
+            卡片库中已存在相似题面的反向卡，请确认是否仍需创建。
+          </div>
+        ) : null}
+        <div className="flip-modal-fields">
+          <label className="field">
+            <span className="field-label">概念名称</span>
+            <input
+              className="input"
+              value={flipConcept}
+              disabled={flipBusy}
+              onChange={(event) => setFlipConcept(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">反向题目</span>
+            <textarea
+              className="textarea"
+              value={flipQuestion}
+              disabled={flipBusy}
+              onChange={(event) => {
+                setFlipQuestion(event.target.value);
+                setFlipError(null);
+              }}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">反向答案</span>
+            <textarea
+              className="textarea"
+              value={flipAnswer}
+              disabled={flipBusy}
+              onChange={(event) => {
+                setFlipAnswer(event.target.value);
+                setFlipError(null);
+              }}
+            />
+          </label>
+          <CardLintHints question={flipQuestion} answer={flipAnswer} />
+          {flipError ? <div className="form-error" role="alert">{flipError}</div> : null}
+        </div>
+        <div className="flip-modal-actions">
+          <button type="button" className="btn btn-ghost" disabled={flipBusy} onClick={closeFlipModal}>
+            取消
+          </button>
+          <button type="button" className="btn btn-subtle" disabled={flipBusy} onClick={() => void submitFlip(false)}>
+            存为草稿
+          </button>
+          <button type="button" className="btn btn-primary" disabled={flipBusy} onClick={() => void submitFlip(true)}>
+            {flipBusy ? <Spinner size={13} /> : null}
+            加入复习队列
+          </button>
+        </div>
+      </Modal>
 
       <Modal
         open={archiveOpen}

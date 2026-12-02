@@ -101,9 +101,18 @@ function readPresets(): CramPreset[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
     return parsed
       .map(normalizeRecord)
       .filter((preset): preset is CramPreset => preset !== null)
+      .filter((preset) => {
+        const nameKey = preset.name.toLowerCase();
+        if (seenIds.has(preset.id) || seenNames.has(nameKey)) return false;
+        seenIds.add(preset.id);
+        seenNames.add(nameKey);
+        return true;
+      })
       .slice(0, MAX_CRAM_PRESETS);
   } catch {
     return [];

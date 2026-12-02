@@ -3,6 +3,12 @@ import { Database, Download, HardDrive, Repeat2, Sparkles, Trash2, Upload } from
 
 import { Modal } from '@/components/Modal';
 import { Spinner } from '@/components/ui';
+import {
+  clearBackupGuardState,
+  loadBackupGuardState,
+  recordBackupExport,
+  type BackupGuardState,
+} from '@/domain/backup-guard';
 import type { SettingsView } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { appService } from '@/services/app-service';
@@ -13,6 +19,14 @@ import { PanelHeading, SettingsRow, storageLabel } from './shared';
 function todayFileStamp(): string {
   const date = new Date();
   return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function formatBackupDate(value: string | null): string {
+  if (!value) return '尚未导出 JSON 快照';
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return '尚未导出 JSON 快照';
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 export function DataSection({ view, reload }: { view: SettingsView; reload: () => Promise<void> }) {
@@ -29,6 +43,7 @@ export function DataSection({ view, reload }: { view: SettingsView; reload: () =
   const [busy, setBusy] = useState<'tsv' | 'json' | 'import' | 'demo' | 'reset' | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [importStatus, setImportStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const [backupState, setBackupState] = useState<BackupGuardState>(() => loadBackupGuardState());
 
   async function refreshWorkspace() {
     await reload();
@@ -46,6 +61,7 @@ export function DataSection({ view, reload }: { view: SettingsView; reload: () =
       if (typeof result.content !== 'string' || !downloadText(filename, result.content, mime)) {
         throw new Error('当前环境无法下载文件。');
       }
+      if (kind === 'json') setBackupState(recordBackupExport(overview?.activeCards ?? 0));
       toast('success', '已导出', `${result.rows} 行`);
     } catch (error) {
       toast('error', '导出失败', normalizeError(error).message);
@@ -69,6 +85,7 @@ export function DataSection({ view, reload }: { view: SettingsView; reload: () =
     try {
       const raw = await readTextFile(file);
       const result = await appService.importJsonSnapshot(raw);
+      setBackupState(recordBackupExport(result.importedCards));
       await refreshWorkspace();
       const message = `导入成功 · ${result.importedSources} 个来源 · ${result.importedCards} 张卡片 · ${result.importedReviews} 条复习记录`;
       setImportStatus({ ok: true, message });
@@ -102,6 +119,8 @@ export function DataSection({ view, reload }: { view: SettingsView; reload: () =
     setBusy('reset');
     try {
       await appService.resetWorkspace();
+      clearBackupGuardState();
+      setBackupState(loadBackupGuardState());
       await refreshWorkspace();
       setImportStatus(null);
       setResetOpen(false);
@@ -124,7 +143,7 @@ export function DataSection({ view, reload }: { view: SettingsView; reload: () =
         <SettingsRow icon={Database} label="学习记录" detail={`${sources.length} 个来源 · ${sessions.length} 条线索 · ${overview?.activeCards ?? 0} 张启用卡片 · ${overview?.drafts ?? 0} 张草稿 · ${overview?.totalConcepts ?? 0} 个概念`} />
       </div>
       <div className="settings-list">
-        <SettingsRow icon={Download} label="导出学习记录" detail="TSV 可导入 Anki。JSON 包含学习记录，不含 API Key。">
+        <SettingsRow icon={Download} label="导出学习记录" detail={`TSV 可导入 Anki。JSON 包含学习记录，不含 API Key。 · ${formatBackupDate(backupState.lastExportedAt)}`}>
           <div className="settings-actions">
             <button type="button" className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => void exportData('tsv')}>
               {busy === 'tsv' ? <Spinner size={14} /> : <Download size={14} aria-hidden />} 导出 TSV
