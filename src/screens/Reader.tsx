@@ -51,6 +51,8 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
   const [cardQuestion, setCardQuestion] = useState('');
   const [cardAnswer, setCardAnswer] = useState('');
   const [cardBusy, setCardBusy] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [draftBanner, setDraftBanner] = useState(false);
   const [marked, setMarked] = useState<{ start: number; end: number } | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -211,6 +213,28 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
     }
   }
 
+  async function extractDraftCards() {
+    if (!detail || extracting || cardBusy) return;
+    setExtracting(true);
+    setDraftBanner(false);
+    try {
+      const result = await appService.extractDraftCardsFromSource(sourceId, detail.revision.id ?? revisionId);
+      await Promise.all([refreshOverview(), markOnboarded()]);
+      if (result.createdCount > 0) {
+        toast('success', `已拆出 ${result.createdCount} 张草稿卡`);
+        setDraftBanner(true);
+      } else if (result.skippedDuplicates > 0) {
+        toast('info', '没有新增草稿卡', `${result.skippedDuplicates} 张重复卡片已存在。`);
+      } else {
+        toast('info', '没有拆出草稿卡', '这份材料里没有找到可提取的标题或定义。');
+      }
+    } catch (err) {
+      toast('error', '拆卡失败', normalizeError(err).message);
+    } finally {
+      setExtracting(false);
+    }
+  }
+
   async function copyQuote() {
     if (!detail || !selection) return;
     const text = `“${selection.exact}”\n— ${detail.source.title} · ${selection.locator ?? selection.heading ?? '原文'}`;
@@ -298,6 +322,15 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
           <button
             type="button"
             className="btn btn-sm btn-ghost"
+            disabled={extracting || cardBusy}
+            onClick={() => void extractDraftCards()}
+          >
+            {extracting ? <Spinner size={13} aria-hidden="true" /> : null}
+            一键拆为草稿卡
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
             onClick={() => setImportOpen(true)}
             title="保存一个新修订"
           >
@@ -318,6 +351,15 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
             lastScrollTop.current = top;
           }}
         >
+          {draftBanner ? (
+            <div className="settings-note" role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span>草稿卡已创建，可以前往卡片库检查并收下。</span>
+              <span style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate({ name: 'cards', status: 'draft' })}>去卡片库查看草稿</button>
+                <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setDraftBanner(false)}><X size={13} /></button>
+              </span>
+            </div>
+          ) : null}
           <article className="reader-sheet" ref={articleRef}>
             <div className="reader-kicker">
               <span>{sourceKicker(source.origin)}</span>

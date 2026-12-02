@@ -3,6 +3,8 @@ import { findCatalogSources, validateTopicInput } from '@/domain/study-catalog';
 import {
   DomainError,
   type AttemptView,
+  type BatchImportResult,
+  type BatchParsedCard,
   type Bootstrap,
   type BooleanResult,
   type CardDetail,
@@ -16,15 +18,19 @@ import {
   type CloudRequestPreview,
   type ConfirmReviewInput,
   type ExportResult,
+  type ExtractCardsResult,
   type GuidedRun,
   type GuidedSource,
   type GuidedStatus,
   type ImportSourceInput,
   type LearningIntent,
+  type LearningInsights,
   type MessageView,
   type ModelConfigInput,
   type ModelStatus,
   type Overview,
+  type PracticeCardItem,
+  type PracticeScope,
   type QueuePreview,
   type ReviewResult,
   type SessionCreateInput,
@@ -541,6 +547,32 @@ class FoldAppService {
 
   async listCards(status?: string): Promise<CardSummary[]> {
     return this.repo.listCards(status);
+  }
+
+  async batchCreateCards(
+    items: BatchParsedCard[],
+    options?: { autoAccept?: boolean; mode?: 'ai' | 'self' },
+  ): Promise<BatchImportResult> {
+    return this.repo.batchCreateCards(items, options);
+  }
+
+  async batchAcceptDrafts(cardIds?: string[]): Promise<{ acceptedCount: number }> {
+    return this.repo.batchAcceptDrafts(cardIds);
+  }
+
+  async extractDraftCardsFromSource(
+    sourceId: string,
+    revisionId?: string | null,
+  ): Promise<ExtractCardsResult> {
+    return this.repo.extractDraftCardsFromSource(sourceId, revisionId);
+  }
+
+  async learningInsights(): Promise<LearningInsights> {
+    return this.repo.getLearningInsights();
+  }
+
+  async listPracticeCards(scope?: PracticeScope): Promise<PracticeCardItem[]> {
+    return this.repo.listPracticeCards(scope);
   }
 
   async getCard(cardId: string): Promise<CardDetail> {

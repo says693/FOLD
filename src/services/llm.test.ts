@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseGeneratedCard, parseGradeResult, parseGuidedLesson } from '../domain/cards';
 import { findCatalogSources } from '../domain/study-catalog';
-import type { ModelConfig } from '../domain/types';
+import type { GuidedSource, ModelConfig } from '../domain/types';
 import {
   generateCardDraft,
   generateGuidedLesson,
@@ -173,6 +173,20 @@ describe('Unified LLM client: consent gate, streaming, cancellation, stale guard
     await expect(
       testConnection(baseConfig, { consent: { ack: true }, fetchFn: makeStatusFetch(401) }),
     ).rejects.toThrow(/鉴权失败/);
+    const echoedSecretFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: { message: 'Invalid API key provided: sk-test-echo-1234567890' } }), { status: 401 });
+    await expect(
+      testConnection({ ...baseConfig, apiKey: 'sk-test-echo-1234567890' }, {
+        consent: { ack: true },
+        fetchFn: echoedSecretFetch,
+      }),
+    ).rejects.toThrow('[密钥已隐藏]');
+    await expect(
+      testConnection({ ...baseConfig, apiKey: 'sk-test-echo-1234567890' }, {
+        consent: { ack: true },
+        fetchFn: echoedSecretFetch,
+      }),
+    ).rejects.not.toThrow('sk-test-echo-1234567890');
     await expect(
       testConnection(baseConfig, { consent: { ack: true }, fetchFn: makeStatusFetch(402) }),
     ).rejects.toThrow(/余额不足/);
@@ -296,6 +310,51 @@ describe('Deterministic Offline / Demo Simulator (zero network calls)', () => {
     const customLesson = simulateGuidedLesson(customQuery, customSources);
     const verifiedCustom = parseGuidedLesson(JSON.stringify(customLesson), customSources);
     expect(verifiedCustom.items).toHaveLength(3);
+  });
+
+  it('builds distinct, source-backed cards from rich Chinese and English custom material', () => {
+    const customSources: GuidedSource[] = [
+      {
+        id: 'custom-cn',
+        title: '缓存与请求规则',
+        publisher: '用户资料',
+        url: '',
+        license: 'user-provided',
+        scope: '自定义材料',
+        text: [
+          '缓存是保存已获取数据以便后续复用的机制。',
+          '当缓存条目过期时，客户端应重新向服务器请求最新内容。',
+          '因为缓存可能保存旧版本，因此使用前必须检查有效期。',
+        ].join('\n'),
+      },
+      {
+        id: 'custom-en',
+        title: 'HTTP and cache rules',
+        publisher: 'User material',
+        url: '',
+        license: 'user-provided',
+        scope: 'Custom notes',
+        text: [
+          'An HTTP cache is a local store that keeps response data for later reuse.',
+          'When a cached response expires, the client should request a fresh representation.',
+          'Because a stale response can hide a server update, clients must validate its age.',
+        ].join('\n'),
+      },
+    ];
+
+    for (const source of customSources) {
+      const lesson = simulateGuidedLesson('自定义材料', [source]);
+      const verified = parseGuidedLesson(JSON.stringify(lesson), [source]);
+      expect(verified.items).toHaveLength(3);
+      expect(new Set(verified.items.map((item) => item.question)).size).toBe(3);
+      expect(new Set(verified.items.map((item) => item.explanation)).size).toBe(3);
+      expect(new Set(verified.items.map((item) => item.example)).size).toBe(3);
+      expect(new Set(verified.items.map((item) => item.correction)).size).toBe(3);
+      for (const item of verified.items) {
+        expect(source.text.includes(item.quote)).toBe(true);
+        expect(item.answer).toBe(item.quote);
+      }
+    }
   });
 
   it('resists prompt injection in simulated grading and produces valid evidence-backed Feedback', async () => {

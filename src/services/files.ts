@@ -4,6 +4,8 @@ export interface PickedTextFile {
   size: number;
 }
 
+export const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+
 export function downloadText(
   filename: string,
   content: string,
@@ -28,7 +30,10 @@ export function downloadText(
   return true;
 }
 
-export function readTextFile(file: File): Promise<string> {
+export async function readTextFile(file: File, maxBytes = MAX_TEXT_FILE_BYTES): Promise<string> {
+  if (file.size > maxBytes) {
+    throw new Error(`文件超过 ${maxBytes} 字节上限，无法读取。`);
+  }
   if (typeof file.text === 'function') {
     return file.text();
   }

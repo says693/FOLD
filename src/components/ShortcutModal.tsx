@@ -17,6 +17,14 @@ const shortcutGroups = [
     ],
   },
   {
+    title: '自由刷题',
+    shortcuts: [
+      { keys: 'Space', description: '显示参考答案' },
+      { keys: '1', description: '已掌握' },
+      { keys: '2', description: '再练一遍' },
+    ],
+  },
+  {
     title: '引导学习',
     shortcuts: [
       { keys: '1', description: '我答对了' },

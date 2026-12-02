@@ -320,11 +320,7 @@ test.describe('Tier 1 — F9: Review Blind Recall, Grading, Objection & Idempote
 
     await page.locator('.answer-panel textarea').fill('登记完成后移入绿色盒。');
     await page.getByRole('button', { name: /提交作答/ }).click();
-
-    const consentDialog = page.getByRole('dialog').filter({ hasText: /发送|模型|范围/ }).first();
-    if (await consentDialog.isVisible().catch(() => false)) {
-      await confirmCloudConsent(page);
-    }
+    await confirmCloudConsent(page);
 
     await expect(page.locator('.answer-saved').getByText('你的首次答案', { exact: true })).toBeVisible();
     await expect(page.getByText('参考答案')).toBeVisible();
@@ -366,11 +362,7 @@ test.describe('Tier 1 — F9: Review Blind Recall, Grading, Objection & Idempote
     await goToTab(page, 'review');
     await page.locator('.answer-panel textarea').fill('先移入绿色盒再登记。');
     await page.getByRole('button', { name: /提交作答/ }).click();
-
-    const consentDialog = page.getByRole('dialog').filter({ hasText: /发送|模型|范围/ }).first();
-    if (await consentDialog.isVisible().catch(() => false)) {
-      await confirmCloudConsent(page);
-    }
+    await confirmCloudConsent(page);
 
     await expect(page.getByText('部分正确')).toBeVisible();
     await expect(page.getByText('误把顺序说成先移盒再登记')).toBeVisible();
@@ -413,11 +405,7 @@ test.describe('Tier 1 — F9: Review Blind Recall, Grading, Objection & Idempote
     const firstAns = '只记得需要先核对编号';
     await page.locator('.answer-panel textarea').fill(firstAns);
     await page.getByRole('button', { name: /提交作答/ }).click();
-
-    const consentDialog = page.getByRole('dialog').filter({ hasText: /发送|模型|范围/ }).first();
-    if (await consentDialog.isVisible().catch(() => false)) {
-      await confirmCloudConsent(page);
-    }
+    await confirmCloudConsent(page);
 
     await expect(page.locator('.answer-saved-text')).toHaveText(firstAns);
 
@@ -504,11 +492,7 @@ test.describe('Tier 1 — F9: Review Blind Recall, Grading, Objection & Idempote
     await goToTab(page, 'review');
     await page.locator('.answer-panel textarea').fill('登记完成后即可移盒。');
     await page.getByRole('button', { name: /提交作答/ }).click();
-
-    const consentDialog = page.getByRole('dialog').filter({ hasText: /发送|模型|范围/ }).first();
-    if (await consentDialog.isVisible().catch(() => false)) {
-      await confirmCloudConsent(page);
-    }
+    await confirmCloudConsent(page);
 
     await page.getByRole('button', { name: /对反馈有异议/ }).click();
     const objDialog = page.getByRole('dialog', { name: /对这次反馈提出异议/ });

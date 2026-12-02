@@ -16,6 +16,7 @@ import {
   truncateChars,
   verifyQuoteInText,
 } from '../domain/source';
+import { redactSecretText } from '../domain/export';
 import {
   DomainError,
   type ChatMessage,
@@ -188,7 +189,7 @@ function assertConfigured(config: ModelConfig): void {
   }
 }
 
-function mapHttpError(status: number, body: string): DomainError {
+function mapHttpError(status: number, body: string, apiKey?: string): DomainError {
   let detail = '';
   try {
     const parsed = JSON.parse(body) as { error?: { message?: string }; message?: string };
@@ -196,7 +197,7 @@ function mapHttpError(status: number, body: string): DomainError {
   } catch {
     detail = body.trim();
   }
-  const suffix = detail ? `：${truncateChars(detail, 200)}` : '';
+  const suffix = detail ? `：${truncateChars(redactSecretText(detail, apiKey), 200)}` : '';
   if (status === 401 || status === 403) {
     return new DomainError(
       'model_auth_failed',
@@ -331,7 +332,7 @@ export async function completeChat(
       throw new DomainError('model_stale_response', '请求已过期，已丢弃返回结果。');
     }
     if (!response.ok) {
-      throw mapHttpError(response.status, text);
+      throw mapHttpError(response.status, text, config.apiKey);
     }
     let parsed: { choices?: Array<{ message?: { content?: string } }> };
     try {
@@ -393,7 +394,7 @@ export async function streamChatCompletion(
 
     if (!response.ok) {
       const errBody = await response.text().catch(() => '');
-      throw mapHttpError(response.status, errBody);
+      throw mapHttpError(response.status, errBody, config.apiKey);
     }
 
     const contentType = response.headers.get('content-type') ?? '';
@@ -775,70 +776,83 @@ export function simulateGuidedLesson(
     return preset;
   }
 
-  // Dynamic deterministic generator for custom materials (40-4000 chars)
-  const sentences = splitSentencesForDemo(primary.text);
-  const s1 = sentences[0] ?? truncateChars(primary.text.trim(), 120);
-  const s2 = sentences[1] ?? s1;
-  const s3 = sentences[2] ?? s2;
-
-  const pickValidQuote = (candidate: string): string => {
-    const trimmed = candidate.trim();
-    if (charCount(trimmed) >= 6 && charCount(trimmed) <= 280 && verifyQuoteInText(primary.text, trimmed)) {
-      return trimmed;
+  // Deterministic extraction for custom material; every evidence quote stays verbatim.
+  const rawSentences = splitSentencesForDemo(primary.text);
+  const ranked = [
+    ...rawSentences.filter((sentence) => /(?:是|指|称为|意味着|如果|当|因为|因此|遵循)|\b(?:is|means|refers\s+to|if|when|because|therefore|follows)\b/i.test(sentence)),
+    ...rawSentences,
+  ];
+  const quoteCandidates: string[] = [];
+  const seenQuotes = new Set<string>();
+  for (const sentence of ranked) {
+    const trimmed = sentence.trim();
+    const quote = Array.from(trimmed).slice(0, 280).join('');
+    if (
+      charCount(quote) >= 6 &&
+      primary.text.includes(quote) &&
+      !seenQuotes.has(normalizeWhitespace(quote).toLowerCase())
+    ) {
+      seenQuotes.add(normalizeWhitespace(quote).toLowerCase());
+      quoteCandidates.push(quote);
     }
-    const sliced = truncateChars(primary.text.trim(), 60).replace(/…$/, '');
-    return charCount(sliced) >= 6 ? sliced : primary.text.trim();
+    if (quoteCandidates.length === 3) break;
+  }
+  const fallbackQuote = Array.from(primary.text.trim()).slice(0, 280).join('');
+  if (charCount(fallbackQuote) >= 6 && primary.text.includes(fallbackQuote)) {
+    while (quoteCandidates.length < 3) quoteCandidates.push(fallbackQuote);
+  }
+  while (quoteCandidates.length > 0 && quoteCandidates.length < 3) {
+    quoteCandidates.push(quoteCandidates[quoteCandidates.length - 1]);
+  }
+
+  const topicPhrase = (quote: string): string => {
+    const chineseDefinition = /^(.{1,36}?)(?:是|指|称为|意味着)/.exec(quote);
+    const englishDefinition = /^(.{1,48}?)\s+(?:is|means|refers\s+to)\b/i.exec(quote);
+    const match = chineseDefinition ?? englishDefinition;
+    return truncateChars((match?.[1] ?? firstSentence(quote, 30)).trim(), 36);
+  };
+  const makeQuestion = (quote: string, index: number): string => {
+    const phrase = topicPhrase(quote);
+    let question: string;
+    if (/(?:如果|当)|\b(?:if|when)\b/i.test(quote)) {
+      question = `「${phrase}」这条条件成立时，原文说明什么？`;
+    } else if (/(?:因为|因此)|\b(?:because|therefore)\b/i.test(quote)) {
+      question = `原文中「${phrase}」对应的原因或结果是什么？`;
+    } else if (/(?:是|指|称为|意味着)|\b(?:is|means|refers\s+to)\b/i.test(quote)) {
+      question = `原文怎样定义或说明「${phrase}」？`;
+    } else {
+      question = `原文关于「${phrase}」提出了什么要点？`;
+    }
+    return index === 0 ? question : `${question}（要点 ${index + 1}）`;
   };
 
-  const q1 = pickValidQuote(s1);
-  const q2 = pickValidQuote(s2);
-  const q3 = pickValidQuote(s3);
-
   const safeTitle = truncateChars(primary.title || topic || '自定义资料导学', 20);
-  const items = [
-    {
-      explanation: `第一条核心陈述围绕「${firstSentence(q1, 22)}」展开，需要记住其中的前置条件或对象。`,
-      example: `回到原文上下文复述时，可以直接对应：${firstSentence(q1, 32)}`,
-      question: `根据这段资料，「${firstSentence(q1, 20)}」强调了什么核心规则？`,
-      answer: q1,
-      correction: '回忆时避免自行添加原文未提及的限定词，优先核对原句中的关键动作或条件。',
+  const exampleFrames = ['先圈出关键对象，再核对它与结论的关系', '把原句改写成一个具体情境，再逐项对照条件', '先预测结论，再回到原句检查适用边界'];
+  const correctionFrames = ['核对定义对象与含义是否对应', '逐项核对触发条件与结果', '确认没有把局部结论扩展到原文之外'];
+  const items = quoteCandidates.map((quote, index) => {
+    const phrase = topicPhrase(quote);
+    const relation = firstSentence(quote, 54);
+    const kind = /(?:如果|当)|\b(?:if|when)\b/i.test(quote)
+      ? '条件与结果'
+      : /(?:因为|因此)|\b(?:because|therefore)\b/i.test(quote)
+        ? '原因与结论'
+        : /(?:是|指|称为|意味着)|\b(?:is|means|refers\s+to)\b/i.test(quote)
+          ? '术语与含义'
+          : '原文陈述';
+    return {
+      explanation: `第 ${index + 1} 条${kind}围绕「${phrase}」展开；关键关系可从原句“${relation}”中核对。`,
+      example: `${exampleFrames[index]}：「${phrase}」对应原句“${relation}”。`,
+      question: makeQuestion(quote, index),
+      answer: quote,
+      correction: `复述「${phrase}」时，${correctionFrames[index]}，并回看原句“${relation}”。`,
       sourceId: primary.id,
-      quote: q1,
-    },
-    {
-      explanation: `第二条要点承接前文，进一步明确了「${firstSentence(q2, 22)}」这一关系。`,
-      example: `检验理解时，可以用自己的话复述「${firstSentence(q2, 30)}」再对照原文。`,
-      question: `资料中关于「${firstSentence(q2, 18)}」给出了怎样的结论或做法？`,
-      answer: q2,
-      correction: '不要把两个相近步骤的先后顺序颠倒，需以原文语句顺序为准。',
-      sourceId: primary.id,
-      quote: q2,
-    },
-    {
-      explanation: `第三条要点收束本段重点，说明「${firstSentence(q3, 22)}」的边界或适用范围。`,
-      example: `应用这条规则时，先确认是否满足「${firstSentence(q3, 28)}」所述的前提。`,
-      question: `在这份材料的末尾或关键处，「${firstSentence(q3, 18)}」说明了什么边界？`,
-      answer: q3,
-      correction: '复习时不要把局部结论泛化到材料未覆盖的场景。',
-      sourceId: primary.id,
-      quote: q3,
-    },
-  ];
-
-  // Guarantee 3 unique normalized questions even if custom text had only 1 sentence
-  const seen = new Set<string>();
-  const suffixes = ['（规则）', '（过程）', '（边界）'];
-  items.forEach((item, idx) => {
-    const norm = normalizeWhitespace(item.question).toLowerCase();
-    if (seen.has(norm)) {
-      item.question = `${item.question}${suffixes[idx]}`;
-    }
-    seen.add(normalizeWhitespace(item.question).toLowerCase());
+      quote,
+    };
   });
 
   return {
     title: `${safeTitle} · 模拟导学`,
-    overview: '（演示模拟）基于所选原文提取的三个核心回忆点，不代表真实云端模型推理。',
+    overview: '（演示模拟）依据自定义原文中的定义、条件和结论生成三个可核对的回忆点。',
     items,
   };
 }

@@ -10,6 +10,7 @@ import { CardsScreen } from '@/screens/Cards';
 import { LibraryScreen } from '@/screens/Library';
 import { OnboardingScreen } from '@/screens/Onboarding';
 import { PanoramaScreen } from '@/screens/Panorama';
+import { PracticeScreen } from '@/screens/Practice';
 import { ReaderScreen } from '@/screens/Reader';
 import { ReviewScreen } from '@/screens/Review';
 import { SessionScreen } from '@/screens/Session';
@@ -139,6 +140,8 @@ export default function App() {
         );
       case 'review':
         return <ReviewScreen attemptId={view.attemptId ?? null} />;
+      case 'practice':
+        return <PracticeScreen scope={view.scope} />;
       case 'cards':
         return <CardsScreen initialStatus={view.status} />;
       case 'card':

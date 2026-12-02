@@ -1,0 +1,126 @@
+import type { LearningInsights, PracticeScope } from '@/domain/types';
+
+export function InsightsCard({
+  insights,
+  onPractice,
+  onOpenCards,
+}: {
+  insights: LearningInsights;
+  onPractice: (scope: PracticeScope) => void;
+  onOpenCards: (status?: string) => void;
+}) {
+  if (
+    insights.activeCardCount === 0 &&
+    insights.draftCount === 0 &&
+    insights.pausedCount === 0
+  ) {
+    return null;
+  }
+
+  const masteryTotal = Math.max(0, insights.mastery.total);
+  const masteryWidth = (count: number) =>
+    masteryTotal > 0 ? `${Math.max(0, (count / masteryTotal) * 100)}%` : '0%';
+  const maxForecast = Math.max(0, ...insights.next7.map((day) => day.count));
+
+  return (
+    <section className="insights-card" aria-label="学习洞察与自由刷题">
+      <div className="insights-head">
+        <div>
+          <div className="eyebrow">学习概览</div>
+          <h2>掌握度与七日预测</h2>
+        </div>
+        {insights.overdueCount > 0 ? (
+          <span className="overdue-badge">已到期 {insights.overdueCount} 张</span>
+        ) : null}
+      </div>
+
+      <div
+        className="mastery-bar"
+        role="img"
+        aria-label={`掌握度分布，共 ${masteryTotal} 张卡片`}
+      >
+        <span
+          className="mastery-seg mastered"
+          style={{ width: masteryWidth(insights.mastery.mastered) }}
+        />
+        <span
+          className="mastery-seg consolidating"
+          style={{ width: masteryWidth(insights.mastery.consolidating) }}
+        />
+        <span
+          className="mastery-seg fresh"
+          style={{ width: masteryWidth(insights.mastery.fresh) }}
+        />
+        <span
+          className="mastery-seg weak"
+          style={{ width: masteryWidth(insights.mastery.weak) }}
+        />
+      </div>
+      <div className="mastery-legend">
+        <span className="mastery-key mastered">
+          已掌握 <strong>{insights.mastery.mastered}</strong>
+        </span>
+        <span className="mastery-key consolidating">
+          巩固中 <strong>{insights.mastery.consolidating}</strong>
+        </span>
+        <span className="mastery-key fresh">
+          新卡 <strong>{insights.mastery.fresh}</strong>
+        </span>
+        <span className="mastery-key weak">
+          薄弱 <strong>{insights.mastery.weak}</strong>
+        </span>
+      </div>
+
+      <div className="forecast-chart" aria-label="未来七日到期卡片预测">
+        {insights.next7.map((day) => {
+          const height = maxForecast > 0 ? (Math.max(0, day.count) / maxForecast) * 100 : 0;
+          return (
+            <div className="forecast-col" key={day.date}>
+              <span className="forecast-count">{day.count}</span>
+              <div className="forecast-track">
+                <span
+                  className="forecast-fill"
+                  style={{ height: `${height}%` }}
+                  aria-hidden="true"
+                />
+              </div>
+              <span className="forecast-day">{day.label}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="insights-actions">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={insights.activeCardCount === 0}
+          onClick={() => onPractice({ kind: 'all' })}
+        >
+          自由刷题 ({insights.activeCardCount})
+        </button>
+        {insights.weakCount > 0 ? (
+          <button
+            type="button"
+            className="btn btn-subtle"
+            onClick={() => onPractice({ kind: 'weak' })}
+          >
+            薄弱题专项 ({insights.weakCount})
+          </button>
+        ) : null}
+        {insights.draftCount > 0 ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => onOpenCards('draft')}
+          >
+            处理 {insights.draftCount} 张草稿
+          </button>
+        ) : null}
+      </div>
+      <p className="insights-caption">
+        自由刷题仅读取卡片，不会修改 SM-2 排期或今日复习额度。
+      </p>
+    </section>
+  );
+}

@@ -47,6 +47,7 @@ export function ReviewScreen({ attemptId }: { attemptId: string | null }) {
 
 function ReviewSession({ attemptId }: { attemptId: string | null }) {
   const navigate = useApp((state) => state.navigate);
+  const overview = useApp((state) => state.overview);
   const reviewNavTick = useApp((state) => state.reviewNavTick);
   const goBack = useApp((state) => state.goBack);
   const toast = useApp((state) => state.toast);
@@ -304,7 +305,12 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
     return (
       <div className="review-screen">
         <ReviewHeader onLeave={goBack} />
-        <ReviewEmpty outcome={emptyOutcome} onToday={goToday} onLibrary={() => navigate({ name: 'library' })} />
+        <ReviewEmpty
+          outcome={emptyOutcome}
+          onToday={goToday}
+          onLibrary={() => navigate({ name: 'library' })}
+          onPractice={(overview?.activeCards ?? 0) > 0 ? () => navigate({ name: 'practice', scope: { kind: 'all' } }) : undefined}
+        />
       </div>
     );
   }

@@ -1,0 +1,177 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowLeft, Layers } from 'lucide-react';
+
+import { EmptyState, Loading } from '@/components/ui';
+import type { LearningInsights, PracticeCardItem, PracticeScope } from '@/domain/types';
+import { normalizeError } from '@/lib/errors';
+import { appService } from '@/services/app-service';
+import { useApp } from '@/store';
+
+export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
+  const navigate = useApp((state) => state.navigate);
+  const goBack = useApp((state) => state.goBack);
+  const initialScope = scope ?? { kind: 'all' as const };
+  const [kind, setKind] = useState<PracticeScope['kind']>(initialScope.kind);
+  const [sourceId, setSourceId] = useState(initialScope.sourceId ?? '');
+  const [shuffle, setShuffle] = useState(Boolean(initialScope.shuffle));
+  const currentScope = useMemo<PracticeScope>(() => ({
+    kind,
+    sourceId: kind === 'source' ? sourceId || null : null,
+    shuffle,
+  }), [kind, sourceId, shuffle]);
+  const [practiceSources, setPracticeSources] = useState<LearningInsights['practiceSources']>([]);
+  const [cards, setCards] = useState<PracticeCardItem[]>([]);
+  const [index, setIndex] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+  const [recall, setRecall] = useState('');
+  const [mastered, setMastered] = useState(0);
+  const [requeued, setRequeued] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [insights, rows] = await Promise.all([
+        appService.learningInsights(),
+        appService.listPracticeCards(currentScope),
+      ]);
+      setPracticeSources(insights.practiceSources);
+      setCards(rows);
+      setIndex(0);
+      setRevealed(false);
+      setRecall('');
+      setMastered(0);
+      setRequeued(0);
+    } catch (err) {
+      setError(normalizeError(err).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [currentScope]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const currentCard = cards[index];
+  const finished = !loading && !error && cards.length > 0 && index >= cards.length;
+  const practicedCount = mastered + requeued;
+
+  const answerCurrent = useCallback(() => {
+    if (!revealed) {
+      setRevealed(true);
+      return;
+    }
+    setMastered((count) => count + 1);
+    setIndex((value) => value + 1);
+    setRevealed(false);
+    setRecall('');
+  }, [revealed]);
+
+  const requeueCurrent = useCallback(() => {
+    if (!revealed || !currentCard) return;
+    setCards((queue) => [...queue, currentCard]);
+    setRequeued((count) => count + 1);
+    setIndex((value) => value + 1);
+    setRevealed(false);
+    setRecall('');
+  }, [currentCard, revealed]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
+      if (event.key === ' ' && !revealed && currentCard) {
+        event.preventDefault();
+        setRevealed(true);
+      } else if (event.key === '1' && revealed && currentCard) {
+        event.preventDefault();
+        answerCurrent();
+      } else if (event.key === '2' && revealed && currentCard) {
+        event.preventDefault();
+        requeueCurrent();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [answerCurrent, currentCard, requeueCurrent, revealed]);
+
+  function restart() {
+    void load();
+  }
+
+  return (
+    <div className="practice-screen">
+      <header className="practice-head">
+        <button type="button" className="btn btn-ghost" onClick={() => (history.length > 1 ? goBack() : navigate({ name: 'today' }))}>
+          <ArrowLeft size={14} /> 返回
+        </button>
+        <div>
+          <h1>自由刷题</h1>
+          <div>{cards.length > 0 && !finished ? `第 ${index + 1} / ${cards.length} 题` : finished ? `已完成 ${practicedCount} 题` : ''}</div>
+        </div>
+        <span className="chip chip-plain">自由刷题 · 不修改 SM-2 排期与今日复习额度</span>
+      </header>
+
+      <div className="practice-scope-bar">
+        <button type="button" className={`btn btn-sm ${kind === 'all' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setKind('all')}>全部启用卡</button>
+        <button type="button" className={`btn btn-sm ${kind === 'weak' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setKind('weak')}>薄弱题专项</button>
+        <select aria-label="按来源筛选" className="input" value={kind === 'source' ? sourceId : ''} onChange={(event) => { setSourceId(event.target.value); setKind(event.target.value ? 'source' : 'all'); }}>
+          <option value="">全部来源</option>
+          {practiceSources.map((source) => <option key={source.id} value={source.id}>{source.title}（{source.count}）</option>)}
+        </select>
+        <button type="button" className={`btn btn-sm ${shuffle ? 'btn-primary' : 'btn-ghost'}`} aria-pressed={shuffle} onClick={() => setShuffle((value) => !value)}>乱序</button>
+      </div>
+
+      <div className="practice-scroll">
+        {loading ? <Loading label="正在准备练习卡片…" /> : error ? (
+          <EmptyState icon={AlertTriangle} title="练习卡片加载失败" copy={error}>
+            <button type="button" className="btn btn-ghost" onClick={() => void load()}>重试</button>
+          </EmptyState>
+        ) : cards.length === 0 ? (
+          <EmptyState icon={Layers} title="当前范围没有启用卡片" copy="切换练习范围，或先到卡片库收下草稿。">
+            <button type="button" className="btn btn-primary" onClick={() => navigate({ name: 'cards' })}>去卡片库</button>
+            {kind !== 'all' ? <button type="button" className="btn btn-ghost" onClick={() => setKind('all')}>全部启用卡</button> : null}
+          </EmptyState>
+        ) : finished ? (
+          <div className="practice-summary">
+            <h2>本轮完成</h2>
+            <p>已练习 {practicedCount} 题 · 已掌握 {mastered} 题 · 再练一遍 {requeued} 题</p>
+            <div className="practice-controls">
+              <button type="button" className="btn btn-primary" onClick={restart}>再来一轮</button>
+              <button type="button" className="btn btn-ghost" onClick={() => navigate({ name: 'today' })}>回到今日</button>
+            </div>
+          </div>
+        ) : currentCard ? (
+          <article className="practice-card">
+            <div className="practice-card-meta">
+              <strong>{currentCard.conceptName}</strong>
+              {currentCard.sourceTitle ? <span className="chip chip-plain">{currentCard.sourceTitle}</span> : null}
+              {currentCard.lapses > 0 ? <span className="chip chip-amber">遗忘 {currentCard.lapses} 次</span> : null}
+            </div>
+            <div className="practice-question">{currentCard.question}</div>
+            <textarea className="textarea" aria-label="试着先写出要点（可选）" placeholder="试着先写出要点（可选）" rows={3} value={recall} onChange={(event) => setRecall(event.target.value)} />
+            {revealed ? (
+              <>
+                <div className="practice-answer-box">
+                  <strong>参考答案</strong>
+                  <p>{currentCard.answer}</p>
+                  {currentCard.evidenceExcerpt ? <blockquote>{currentCard.evidenceExcerpt}</blockquote> : null}
+                </div>
+                <div className="practice-controls">
+                  <button type="button" className="btn btn-primary" onClick={answerCurrent}>已掌握 <kbd>1</kbd></button>
+                  <button type="button" className="btn btn-ghost" onClick={requeueCurrent}>再练一遍 <kbd>2</kbd></button>
+                </div>
+              </>
+            ) : (
+              <div className="practice-controls">
+                <button type="button" className="btn btn-primary" onClick={() => setRevealed(true)}>显示参考答案 <kbd>Space</kbd></button>
+              </div>
+            )}
+          </article>
+        ) : null}
+      </div>
+    </div>
+  );
+}

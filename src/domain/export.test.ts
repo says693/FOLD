@@ -45,6 +45,39 @@ describe('fold-export/1 JSON snapshot & secret scrubbing', () => {
     expect(isSecretSettingKey('model.base_url')).toBe(false);
   });
 
+  it('scrubs echoed credentials from attempt AI errors', () => {
+    const state = createEmptyState('Asia/Shanghai');
+    state.attempts.push({
+      id: 'attempt_secret',
+      assignmentId: null,
+      conceptId: 'concept_1',
+      cardId: 'card_1',
+      revisionId: 'revision_1',
+      localDate: '2026-11-15',
+      firstAnswer: '',
+      draft: '',
+      hintUsed: false,
+      hintText: null,
+      practiceAnswers: [],
+      feedback: null,
+      verdict: null,
+      suggestedGrade: null,
+      feedbackMode: 'ai',
+      aiError: 'Bearer sk-abc123456789; token=sk-abc123456789',
+      status: 'awaiting',
+      isDemo: false,
+      startedAt: '2026-11-15T00:00:00Z',
+      answeredAt: null,
+      feedbackAt: null,
+      confirmedAt: null,
+      latencyMs: null,
+    });
+    const snapshot = serializeJsonSnapshot(state);
+    const serialized = JSON.stringify(snapshot);
+    expect(serialized).toContain('[密钥已隐藏]');
+    expect(serialized).not.toContain('sk-abc123456789');
+  });
+
   it('round-trips snapshots and accepts legacy snake_case SQLite export rows', () => {
     const legacySnapshot = JSON.stringify({
       format: 'fold-export/1',

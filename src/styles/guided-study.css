@@ -27,6 +27,103 @@
   min-width: 0;
 }
 
+/* ── 新手引导与起步资料 ─────────────────────────────────── */
+
+.beginner-value-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.beginner-value-strip > * {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.beginner-value-strip strong,
+.beginner-value-strip h3 {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.guided-upload-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.guided-upload-row > * {
+  min-width: 0;
+}
+
+.guided-upload-row > :last-child:not(button):not(input) {
+  flex: 1 1 180px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.guided-upload-row > button {
+  flex: 0 0 auto;
+}
+
+.guided-templates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+.guided-template-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  max-width: 100%;
+  padding: 6px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  overflow-wrap: anywhere;
+  transition: color 150ms var(--ease), background 150ms var(--ease), border-color 150ms var(--ease);
+}
+
+.guided-template-chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.guided-template-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.guided-template-chip[aria-pressed='true'],
+.guided-template-chip[aria-selected='true'],
+.guided-template-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .guided-wizard .guided-layout {
   max-width: 580px;
 }
@@ -775,5 +872,15 @@
   .guided-step h1,
   .guided-lesson-title {
     font-size: 23px;
+  }
+}
+
+@media (max-width: 640px) {
+  .beginner-value-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .guided-upload-row > :last-child:not(button):not(input) {
+    flex-basis: 100%;
   }
 }

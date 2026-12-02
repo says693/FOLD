@@ -896,6 +896,77 @@ export interface SettingsView {
   sampleLoaded: boolean;
 }
 
+export type BatchCardFormat = 'qa' | 'delimiter' | 'tsv' | 'markdown' | 'unknown';
+
+export interface BatchParsedCard {
+  conceptName: string;
+  question: string;
+  answer: string;
+}
+
+export interface BatchParseResult {
+  detectedFormat: BatchCardFormat;
+  items: BatchParsedCard[];
+  skipped: Array<{ line: number; reason: string }>;
+}
+
+export interface ExtractedSourceCard {
+  conceptName: string;
+  question: string;
+  answer: string;
+  quoteExact: string;
+  prefix: string;
+  suffix: string;
+  startUtf16: number;
+  endUtf16: number;
+  heading: string | null;
+  locator: string | null;
+}
+
+export interface BatchImportResult {
+  createdCount: number;
+  autoAccepted: boolean;
+  cards: CardSummary[];
+}
+
+export interface ExtractCardsResult {
+  createdCount: number;
+  skippedDuplicates: number;
+  cards: CardSummary[];
+}
+
+export interface PracticeScope {
+  kind: 'all' | 'weak' | 'source';
+  sourceId?: string | null;
+  shuffle?: boolean;
+}
+
+export interface PracticeCardItem {
+  cardId: string;
+  conceptId: string;
+  conceptName: string;
+  question: string;
+  answer: string;
+  evidenceExcerpt: string;
+  sourceTitle: string | null;
+  sourceId: string | null;
+  lapses: number;
+  state: ScheduleStateName;
+  dueOn: string | null;
+}
+
+export interface LearningInsights {
+  localDate: string;
+  activeCardCount: number;
+  draftCount: number;
+  pausedCount: number;
+  weakCount: number;
+  overdueCount: number;
+  mastery: { fresh: number; consolidating: number; mastered: number; weak: number; total: number };
+  next7: Array<{ date: string; label: string; count: number }>;
+  practiceSources: Array<{ id: string; title: string; count: number }>;
+}
+
 export type View =
   | { name: 'onboarding' }
   | { name: 'study' }
@@ -912,4 +983,5 @@ export type View =
   | { name: 'cards'; status?: string }
   | { name: 'card'; cardId: string }
   | { name: 'review'; attemptId?: string | null }
+  | { name: 'practice'; scope?: PracticeScope }
   | { name: 'settings'; section?: string };

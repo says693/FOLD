@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,6 +24,7 @@ import { CUSTOM_MATERIAL_LIMIT as CUSTOM_LIMIT } from '@/domain/study-catalog';
 import type { GuidedRun, GuidedSource } from '@/domain/types';
 import { normalizeError, type NormalizedError } from '@/lib/errors';
 import { appService } from '@/services/app-service';
+import { readTextFile } from '@/services/files';
 import { useApp } from '@/store';
 
 import '@/styles/guided-study.css';
@@ -34,6 +35,48 @@ const TOPIC_LIMIT = 80;
 const CUSTOM_MIN = 40;
 const KEY_LIMIT = 256;
 const TOPUP_URL = 'https://platform.deepseek.com/top_up';
+
+const CUSTOM_TEMPLATES = [
+  {
+    label: '英语高频词组',
+    text: `# 英语高频词组
+
+- **be interested in：** 对……感兴趣；后接名词、代词或动名词，常用于说明兴趣爱好。
+- **be responsible for：** 对……负责；后接名词或动名词，说明职责或结果的承担者。
+- **take part in：** 参加、参与；后接活动或事件，强调实际加入其中。
+- **look forward to：** 期待……；其中 to 是介词，后接名词或动名词。
+- **pay attention to：** 注意、留心；后接名词或动名词，常用于提醒关注细节。
+- **make a difference：** 产生影响、起作用；可用来描述行动带来的变化。
+- **deal with：** 处理、应对；宾语可以是问题、任务或人际关系。
+- **be used to：** 习惯于……；to 是介词，后接名词或动名词。`,
+  },
+  {
+    label: '计算机网络考点',
+    text: `# 计算机网络考点
+
+- **IP 地址：** 在网络层标识主机或网络接口，用于数据包寻址与路由转发。
+- **MAC 地址：** 在数据链路层标识网络接口，通常用于同一局域网内的帧交付。
+- **DNS：** 域名系统把域名解析为 IP 地址，便于用户使用可读名称访问主机。
+- **TCP：** 面向连接的传输层协议，通过确认、重传和序号提供可靠、有序的字节流。
+- **UDP：** 无连接的传输层协议，开销较小，不保证交付、顺序或重传。
+- **HTTP：** 应用层请求与响应协议，定义客户端和服务器交换资源的消息格式。
+- **路由器：** 根据网络层地址转发分组，在不同网络之间选择下一跳路径。
+- **交换机：** 根据 MAC 地址转发数据帧，连接局域网中的设备。`,
+  },
+  {
+    label: '经济学基础概念',
+    text: `# 经济学基础概念
+
+- **机会成本：** 选择一项方案时，放弃的其他最佳方案所能带来的价值。
+- **边际成本：** 额外生产一单位产品所增加的总成本，决策时关注增量变化。
+- **供给：** 在其他条件不变时，生产者在不同价格下愿意并能够出售的数量。
+- **需求：** 在其他条件不变时，消费者在不同价格下愿意并能够购买的数量。
+- **均衡价格：** 使市场供给量与需求量相等的价格；均衡数量是相应成交数量。
+- **通货膨胀：** 一般价格水平持续上升，货币的平均购买力随之下降。
+- **比较优势：** 一方以更低机会成本生产某种产品，即使绝对效率不占优也可获益。
+- **公共物品：** 具有非排他性和非竞争性，难以阻止未付费者使用且多人可同时受益。`,
+  },
+] as const;
 
 const PRESET_TOPICS = [
   { label: '物理 · 光的反射', query: '光的反射' },
@@ -78,6 +121,7 @@ export function OnboardingScreen() {
   const title = useRef<HTMLHeadingElement>(null);
   const keyInput = useRef<HTMLInputElement>(null);
   const connectButton = useRef<HTMLButtonElement>(null);
+  const customFileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -219,6 +263,22 @@ export function OnboardingScreen() {
     await lookupTopic(customMode ? customText : topic, customMode);
   }
 
+  async function handleCustomFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    setError(null);
+    try {
+      const text = await readTextFile(file, 512 * 1024);
+      setCustomText(Array.from(text).slice(0, CUSTOM_LIMIT).join(''));
+    } catch (reason) {
+      setError(normalizeError(reason));
+    } finally {
+      input.value = '';
+    }
+  }
+
   async function generate() {
     if (request.current || !selected.length) return;
     if (!connected && !demoMode) {
@@ -356,6 +416,11 @@ export function OnboardingScreen() {
               <h1 id="guided-wizard-title" ref={title} tabIndex={-1}>
                 连接 AI
               </h1>
+              <div className="beginner-value-strip" aria-label="三步开始学习">
+                <span>1. 选主题或上传笔记</span>
+                <span>2. 自动拆卡与阅读</span>
+                <span>3. 先回忆再看答案，SM-2 自动排期</span>
+              </div>
               <div className="guided-provider">
                 <span className="guided-provider-icon">
                   <KeyRound size={17} aria-hidden="true" />
@@ -414,7 +479,7 @@ export function OnboardingScreen() {
                   onClick={() => void startDemoExperience()}
                 >
                   <Sparkles size={15} aria-hidden="true" />
-                  使用演示模式体验
+                  使用演示模式体验（免 API Key）
                 </button>
                 <button
                   className="btn btn-ghost"
@@ -502,22 +567,57 @@ export function OnboardingScreen() {
               </div>
 
               {customMode ? (
-                <label className="guided-field" htmlFor="guided-custom-material">
-                  粘贴你想学的笔记或课文片段（至少 {CUSTOM_MIN} 字）
-                  <textarea
-                    id="guided-custom-material"
-                    className="textarea"
-                    rows={5}
-                    disabled={busy}
-                    maxLength={CUSTOM_LIMIT}
-                    value={customText}
-                    onChange={(event) => setCustomText([...event.target.value].slice(0, CUSTOM_LIMIT).join(''))}
-                    placeholder="粘贴一段 Markdown 笔记、讲义或课文，折页会严格依据这段原文提炼 3 个离线回忆卡片…"
-                  />
-                  <span className="guided-muted">
-                    {[...customText.trim()].length} / {CUSTOM_LIMIT} 字
-                  </span>
-                </label>
+                <>
+                  <div className="guided-upload-row">
+                    <input
+                      ref={customFileInput}
+                      type="file"
+                      accept=".txt,.md,.markdown,text/plain,text/markdown"
+                      hidden
+                      onChange={(event) => void handleCustomFileChange(event)}
+                    />
+                    <button
+                      className="btn btn-subtle"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => customFileInput.current?.click()}
+                    >
+                      上传 .txt / .md 文件
+                    </button>
+                  </div>
+                  <div className="guided-templates" role="group" aria-label="选择入门笔记模板">
+                    {CUSTOM_TEMPLATES.map((template) => (
+                      <button
+                        key={template.label}
+                        className="guided-template-chip"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setCustomText(Array.from(template.text).slice(0, CUSTOM_LIMIT).join(''));
+                          setError(null);
+                        }}
+                      >
+                        {template.label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="guided-field" htmlFor="guided-custom-material">
+                    粘贴你想学的笔记或课文片段（至少 {CUSTOM_MIN} 字）
+                    <textarea
+                      id="guided-custom-material"
+                      className="textarea"
+                      rows={5}
+                      disabled={busy}
+                      maxLength={CUSTOM_LIMIT}
+                      value={customText}
+                      onChange={(event) => setCustomText(Array.from(event.target.value).slice(0, CUSTOM_LIMIT).join(''))}
+                      placeholder="粘贴一段 Markdown 笔记、讲义或课文，折页会严格依据这段原文提炼 3 个离线回忆卡片…"
+                    />
+                    <span className="guided-muted">
+                      {Array.from(customText.trim()).length} / {CUSTOM_LIMIT} 字
+                    </span>
+                  </label>
+                </>
               ) : (
                 <>
                   <label className="guided-field" htmlFor="guided-topic">

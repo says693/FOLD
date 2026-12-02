@@ -11,7 +11,9 @@ import {
   TrendingUp,
 } from 'lucide-react';
 
-import type { BlockedConcept, QueuePreview } from '@/domain/types';
+import type { BlockedConcept, LearningInsights, QueuePreview } from '@/domain/types';
+import { BeginnerGuideCard } from '@/components/BeginnerGuideCard';
+import { InsightsCard } from '@/components/InsightsCard';
 import {
   formatTodayCN,
   greeting,
@@ -64,17 +66,24 @@ export function TodayScreen() {
   const refreshOverview = useApp((state) => state.refreshOverview);
   const refreshLibrary = useApp((state) => state.refreshLibrary);
   const [preview, setPreview] = useState<QueuePreview | null>(null);
+  const [insights, setInsights] = useState<LearningInsights | null>(null);
 
   useEffect(() => {
-    void refreshOverview();
-    void refreshLibrary();
     let cancelled = false;
-    appService
-      .queuePreview()
-      .then((data) => {
-        if (!cancelled) setPreview(data);
-      })
-      .catch(() => undefined);
+
+    async function load() {
+      void refreshOverview();
+      void refreshLibrary();
+      const [previewResult, insightsResult] = await Promise.allSettled([
+        appService.queuePreview(),
+        appService.learningInsights(),
+      ]);
+      if (cancelled) return;
+      if (previewResult.status === 'fulfilled') setPreview(previewResult.value);
+      if (insightsResult.status === 'fulfilled') setInsights(insightsResult.value);
+    }
+
+    void load();
     return () => {
       cancelled = true;
     };
@@ -420,6 +429,21 @@ export function TodayScreen() {
               </section>
             ) : null}
           </div>
+
+          {insights ? (
+            <InsightsCard
+              insights={insights}
+              onPractice={(scope) => navigate({ name: 'practice', scope })}
+              onOpenCards={(status) => navigate({ name: 'cards', status })}
+            />
+          ) : null}
+          <BeginnerGuideCard
+            sourcesCount={sources.length}
+            activeCards={insights?.activeCardCount ?? 0}
+            completedToday={completed}
+            streak={overview?.streakDays ?? 0}
+            onNavigate={(view) => navigate(view)}
+          />
 
           <div className="today-footnote">
             <span>调度器 FOLD-SM2E-1 · {overview?.timezone ?? 'Asia/Shanghai'}</span>

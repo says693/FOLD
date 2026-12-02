@@ -2,12 +2,30 @@
 
 ## 折页 FOLD - 开发中，未发布
 
-- 沿用 `says693/tack` 仓库和旧提交历史，当前实现改为 Tauri / Rust / React，不再使用 Python sidecar。
-- 默认进入连接自己的 AI、输入科目、核对可信资料、生成本地课程的引导式学习流程。
-- 保留原有工作台数据与入口；不将旧版真实模型验收视作新向导验收。
-- CI 改为 Windows 前端构建、单元测试、浏览器回归与 Rust 测试；移除自动发布工作流。
-- 数据库导出与迁移前备份改为内存快照脱敏后重建，去除空闲页、溢出页中的历史凭据残留；完整性校验通过后才替换目标，失败不覆盖旧备份，也不会覆盖正在使用的数据库。备份期间额外需要约一份数据库大小的内存。
-- 本次仅同步源码、文档与测试，不创建 Release、版本标签或上传安装包。
+当前包名 `fold-study`，版本 `0.1.0`，沿用 `says693/tack` 仓库和提交历史。
+
+### Web-First 架构收敛
+
+- 提交 `4363740` 将实现收敛为 React 19 + TypeScript + Vite Web 应用，移除 Tauri/Rust、Cargo 与桌面运行依赖；当前运行无需 sidecar 或桌面二进制。
+- 引导课与工作台共享 `FoldRepository`、IndexedDB 学习仓储及 `fold-sm2e-1` 调度器。IndexedDB 不可用时降级到 `localStorage`、内存。
+- BYOK 密钥存入独立浏览器 `CredentialStore`，支持 `sessionStorage` / `localStorage`，不进入学习数据库或导出包；当前不使用 `.fold-vault`。
+- 提供 `fold-export/1` JSON 快照导出、校验后导入恢复，以及 6 列 Anki TSV 导出。
+
+### Phase B：主流学习与新手功能
+
+- `OnboardingScreen` 增加 10 秒免密钥上手入口、三步价值说明和「使用演示模式体验（免 API Key）」；支持上传 `.txt` / `.md` 与英语高频词组、计算机网络考点、经济学基础概念 3 个模板。自定义资料可离线提取定义、条件和结论，保存逐字引文与准确 UTF-16 锚点。
+- `BatchCardImportModal` 配合 `src/domain/batch-cards.ts` 支持 `Q:` / `A:`、`问:` / `答:`、`术语：定义`、`问题 | 答案`、Anki TSV（`问题\t答案`，实际制表符）及 Markdown 标题/问答列表；提供实时格式识别、预览与可选直接启用。卡片页增加搜索及「一键收下草稿」。
+- 阅读页新增「一键拆为草稿卡」，经 `extractDraftCardsFromSource` 离线创建绑定原文修订、逐字证据与 UTF-16 偏移的草稿，并跳过重复问题。
+- `PracticeScreen` 提供自由刷题 / Cram，支持全部启用卡、薄弱题、来源筛选与乱序。遵守 A13 答前隐藏答案及 A36 只读隔离，不修改 `dueOn`、`completedToday` 或复习历史。
+- `InsightsCard` 与 `src/domain/insights.ts` 提供四档掌握度分布、逾期徽标及七日到期预测；`BeginnerGuideCard` 提供可收起的新手指引。
+- 增加 `public/manifest.webmanifest`、`public/sw.js` 与 `public/icon.svg` 离线 PWA 外壳；Service Worker 只处理同源 `GET`，跳过 `POST` 和跨源 LLM 端点，仅在生产环境且 `!navigator.webdriver` 时注册。
+- 安全与解析加固：原文拆卡仅提取定义主题生成题面（杜绝 A13 剧透）、批量解析改为线性扫描并限定 500,000 字符与 2 MiB（引导上传 512 KiB）上限、批量导入移除损坏 TSV/URL 的预处理并固定自评模式、LLM 报错详情与导出快照中的 `aiError` 自动脱敏密钥，以及打开任意弹窗时屏蔽 `Practice` 热键。
+
+### 验证基线
+
+- `npm test`（Vitest）：11 个测试文件、98 项测试。
+- `npm run typecheck`（`tsc --noEmit --pretty false`）：启用严格类型及未使用变量/参数检查。
+- `npm run test:e2e`（Playwright）：生产 `vite preview` 服务 `dist/`，覆盖 Tier 1–5 共 146 项（Tier 1–4 为 140 项，Tier 5 新手主流程为 6 项）；运行前先执行 `npm run build`。
 
 ## 旧版 tack 历史
 
@@ -24,9 +42,9 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
-## [Unreleased]
+### 旧版 G0 未发布记录
 
-### 已就位（G0，待实机验证）
+以下为旧版当时记录的待实机验证状态。
 
 - 三窗形态：HUD 胶囊 180×40、主窗 440×712、锚点窗 272×440（440 ÷ 1.618）。
 - 长按 450ms 选中 → 命名 → 锚点窗只读钉子；钉住/丢弃。

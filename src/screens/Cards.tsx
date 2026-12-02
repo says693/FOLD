@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   FileSearch,
@@ -7,8 +7,11 @@ import {
   PenLine,
   Play,
   Sparkles,
+  Upload,
+  X,
 } from 'lucide-react';
 
+import { BatchCardImportModal } from '@/components/BatchCardImportModal';
 import { Modal } from '@/components/Modal';
 import { EmptyState, ErrorState, Field, Loading, Spinner } from '@/components/ui';
 import type { CardSummary } from '@/domain/types';
@@ -45,6 +48,9 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingArchive, setPendingArchive] = useState<CardSummary | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [answerSearch, setAnswerSearch] = useState<Record<string, string>>({});
 
   const [manualOpen, setManualOpen] = useState(false);
   const [manualBusy, setManualBusy] = useState(false);
@@ -52,6 +58,46 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const [manualQuestion, setManualQuestion] = useState('');
   const [manualAnswer, setManualAnswer] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
+  const draftIds = cards.filter((card) => card.status === 'draft').map((card) => card.id);
+  const visibleCards = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    if (!query) return cards;
+    return cards.filter((card) =>
+      [card.conceptName, card.question, card.answerPreview, answerSearch[card.id] ?? '', card.sourceTitle ?? '']
+        .some((value) => value.toLocaleLowerCase().includes(query)),
+    );
+  }, [answerSearch, cards, search]);
+
+  useEffect(() => {
+    if (!search.trim() || cards.length === 0) {
+      setAnswerSearch({});
+      return;
+    }
+    let cancelled = false;
+    void Promise.all(cards.map(async (card) => {
+      try {
+        const detail = await appService.getCard(card.id);
+        const answer = detail.revisions.find((revision) => revision.id === card.revisionId)?.answer ?? '';
+        return [card.id, answer] as const;
+      } catch {
+        return [card.id, ''] as const;
+      }
+    })).then((entries) => {
+      if (!cancelled) setAnswerSearch(Object.fromEntries(entries));
+    });
+    return () => { cancelled = true; };
+  }, [cards, search]);
+
+  async function acceptDrafts() {
+    if (draftIds.length === 0) return;
+    try {
+      const result = await appService.batchAcceptDrafts(draftIds);
+      await Promise.all([load(), refreshOverview(), markOnboarded()]);
+      toast('success', `已收下 ${result.acceptedCount} 张草稿`, '卡片已启用并加入复习队列。');
+    } catch (err) {
+      toast('error', '收下草稿失败', normalizeError(err).message);
+    }
+  }
 
   useEffect(() => {
     if (initialStatus) {
@@ -183,6 +229,20 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               <PenLine size={12} />
               手写卡片
             </button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setBatchOpen(true)}>
+              <Upload size={12} />
+              批量导入卡片
+            </button>
+            {draftIds.length > 0 ? (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => void acceptDrafts()}>
+                一键收下草稿 ({draftIds.length})
+              </button>
+            ) : null}
+            {(overview?.activeCards ?? 0) > 0 ? (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => navigate({ name: 'practice', scope: { kind: 'all' } })}>
+                自由刷题
+              </button>
+            ) : null}
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => navigate({ name: 'library' })}>
               <Sparkles size={12} />
               从原文出卡
@@ -206,6 +266,10 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
             </button>
           ))}
         </div>
+        <div className="cards-search-row">
+          <input className="input" type="search" aria-label="搜索卡片" placeholder="搜索概念、题目或答案…" value={search} onChange={(event) => setSearch(event.target.value)} />
+          {search ? <button type="button" className="icon-btn" aria-label="清除搜索" onClick={() => setSearch('')}><X size={14} /></button> : null}
+        </div>
       </div>
 
       <div className="scroll cards-scroll">
@@ -213,18 +277,22 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
           <Loading label="正在整理卡片…" />
         ) : error ? (
           <ErrorState message={error} onRetry={() => void load()} />
-        ) : cards.length === 0 ? (
+        ) : visibleCards.length === 0 ? (
           <EmptyState
             icon={filter === 'draft' ? FileSearch : Layers}
             title={
-              filter === 'all'
+              search.trim()
+                ? '没有匹配的卡片'
+                : filter === 'all'
                 ? '还没有卡片'
                 : filter === 'draft'
                   ? '没有待确认的草稿'
                   : `没有${FILTERS.find((item) => item.key === filter)?.label ?? ''}的卡片`
             }
             copy={
-              filter === 'all'
+              search.trim()
+                ? '试试其他关键词，或清除搜索条件。'
+                : filter === 'all'
                 ? '先读一段原文，选中一句话，在分叉里把解释收成草稿。你也可以手写一张个人自评卡。'
                 : '换一个筛选，或从原文开始生成一张新卡。'
             }
@@ -240,7 +308,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
           </EmptyState>
         ) : (
           <div>
-            {cards.map((card) => (
+            {visibleCards.map((card) => (
               <div key={card.id} className="card-row">
                 <button
                   type="button"
@@ -391,6 +459,14 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
           </div>
         </div>
       </Modal>
+
+      <BatchCardImportModal
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        onImported={async () => {
+          await Promise.all([load(), refreshOverview(), markOnboarded()]);
+        }}
+      />
 
       <Modal
         open={Boolean(pendingArchive)}

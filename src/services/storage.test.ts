@@ -601,3 +601,107 @@ describe('Unified Guided Study flow & BYOK snapshot boundary', () => {
     expect((await repo.getModelConfig()).apiKey).toBe('');
   });
 });
+
+describe('batch cards, source extraction, insights, and free practice', () => {
+  it('imports a batch atomically, reuses concepts, and can accept selected drafts', async () => {
+    const { repo, driver } = makeRepo();
+    const before = await driver.read();
+    await expect(
+      repo.batchCreateCards([
+        { conceptName: '光学', question: '反射角等于什么？', answer: '入射角。' },
+        { conceptName: '光学', question: '另一题？', answer: '   ' },
+      ]),
+    ).rejects.toMatchObject({ code: 'card_incomplete' });
+    expect(await driver.read()).toEqual(before);
+
+    const imported = await repo.batchCreateCards([
+      { conceptName: '光学', question: '反射角等于什么？', answer: '入射角。' },
+      { conceptName: '光学', question: '法线与反射面是什么关系？', answer: '二者相互垂直。' },
+    ]);
+    expect(imported).toMatchObject({ createdCount: 2, autoAccepted: false });
+    expect(imported.cards.map((card) => card.status)).toEqual(['draft', 'draft']);
+    expect(imported.cards[0].conceptId).toBe(imported.cards[1].conceptId);
+    expect(await repo.batchAcceptDrafts([imported.cards[0].id])).toEqual({ acceptedCount: 1 });
+    expect((await repo.getCardDetail(imported.cards[0].id)).summary.status).toBe('active');
+    expect((await repo.getCardDetail(imported.cards[1].id)).summary.status).toBe('draft');
+    expect(await repo.batchAcceptDrafts()).toEqual({ acceptedCount: 1 });
+    await expect(repo.batchCreateCards([])).rejects.toMatchObject({ code: 'empty_batch' });
+  });
+
+  it('extracts source cards with exact UTF-16 anchors and skips duplicates on repeat', async () => {
+    const { repo } = makeRepo();
+    const text = '# 🧪 化学笔记\n\n😀 氧化是物质失去电子并使化合价升高的过程。\n\n还原指物质得到电子且化合价降低。';
+    const source = await repo.importSource({ title: '化学笔记', kind: 'md', text });
+    const extracted = await repo.extractDraftCardsFromSource(source.source.id);
+    expect(extracted.createdCount).toBe(2);
+    expect(extracted.cards.every((card) => card.status === 'draft')).toBe(true);
+    expect(extracted.cards.every((card) => card.exerciseOrigin === 'adapted')).toBe(true);
+    const detail = await repo.getSource(source.source.id);
+    for (const card of extracted.cards) {
+      expect(card.evidenceExcerpt.length).toBeGreaterThan(0);
+      const anchor = detail.chunks.find((chunk) => chunk.quoteExact === card.evidenceExcerpt);
+      expect(anchor).toBeDefined();
+      expect(text.slice(anchor!.startUtf16, anchor!.endUtf16)).toBe(anchor!.quoteExact);
+    }
+    const repeated = await repo.extractDraftCardsFromSource(source.source.id, source.revision.id);
+    expect(repeated).toMatchObject({ createdCount: 0, skippedDuplicates: 2, cards: [] });
+    expect(await repo.listCards()).toHaveLength(2);
+  });
+
+  it('computes insights and keeps practice listing strictly read-only', async () => {
+    const { repo, driver } = makeRepo('2026-12-03T08:00:00Z');
+    const source = await repo.importSource({
+      title: '复习材料',
+      kind: 'md',
+      text: '# 规则\n\n请求是客户端向服务器提出的数据交换要求。',
+    });
+    const active = await repo.batchCreateCards(
+      [
+        { conceptName: '请求', question: '请求是什么？', answer: '客户端向服务器提出的数据交换要求。' },
+        { conceptName: '请求', question: '请求包含什么？', answer: '方法、路径和请求头。' },
+      ],
+      { autoAccept: true },
+    );
+    const draft = await repo.batchCreateCards([
+      { conceptName: '草稿', question: '草稿题目？', answer: '草稿答案。' },
+    ]);
+    const sourceDraft = await repo.createCardDraft({
+      conceptName: '请求定义',
+      question: '原文怎样定义请求？',
+      answer: '客户端向服务器提出的数据交换要求。',
+      evidenceChunkId: source.chunks[0].id,
+      evidenceExcerpt: source.chunks[0].quoteExact,
+      exerciseOrigin: 'adapted',
+      originNote: null,
+      mode: 'self',
+      sessionId: null,
+    });
+    await repo.acceptCard(sourceDraft.summary.id);
+    const insights = await repo.getLearningInsights();
+    expect(insights).toMatchObject({
+      localDate: '2026-12-03',
+      activeCardCount: 3,
+      draftCount: 1,
+      practiceSources: [{ id: source.source.id, title: '复习材料', count: 1 }],
+    });
+    expect(active.cards.every((card) => card.status === 'active')).toBe(true);
+    expect(draft.cards[0].status).toBe('draft');
+    expect((await repo.listPracticeCards()).map((card) => card.cardId)).toEqual([
+      ...active.cards.map((card) => card.id),
+      sourceDraft.summary.id,
+    ]);
+    expect((await repo.listPracticeCards({ kind: 'source', sourceId: source.source.id })).map((card) => card.cardId))
+      .toEqual([sourceDraft.summary.id]);
+
+    const before = await driver.read();
+    await repo.listPracticeCards({ kind: 'all', shuffle: true });
+    await repo.listPracticeCards({ kind: 'weak' });
+    await repo.getLearningInsights();
+    const after = await driver.read();
+    expect(after).toEqual(before);
+    expect(after?.attempts).toEqual(before?.attempts);
+    expect(after?.reviews).toEqual(before?.reviews);
+    expect(after?.dailyAssignments).toEqual(before?.dailyAssignments);
+    expect(after?.concepts).toEqual(before?.concepts);
+  });
+});

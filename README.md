@@ -1,94 +1,78 @@
 # 折页 FOLD
 
-> **默认入口是引导式离线学习，并与完整阅读制卡工作台双向互通。** 连接自己的 AI（默认 DeepSeek）后，可选择 5 大内置专题或粘贴自己的学习笔记生成离线课程；也可随时切换至完整工作台，离线导入 Markdown/纯文本、划词建卡、分叉追问并执行间隔复习。
+从读到记住的自学助手。纯 Web-First 应用，在浏览器中导入笔记、阅读拆卡、主动回忆与间隔复习；首次体验可直接选择演示模式，无需 API Key。
 
-## 仓库与产品说明
+## 产品与架构
 
-- **演进关系**：本仓库沿用 `says693/tack` 的代码仓地址与提交历史，当前桌面应用产品名为 **折页 FOLD**（前端包名 `fold-study`，Tauri 标识 `com.fold.study`，Rust crate `fold`）。旧版 `tack` 代码保留在历史提交中，不与当前程序混装或自动迁移旧库。
-- **平台范围**：当前主要针对 Windows 11（Tauri 2 + WebView2 + 中文 NSIS 安装包）设计与验证；macOS / Linux 尚未完成真机全流程验收。
+本仓库沿用 `says693/tack` 的地址与提交历史。当前产品为 **折页 FOLD**，包名 `fold-study`，版本 `0.1.0`（开发中）。React 19 + TypeScript + Vite 8 + Zustand 构成单进程 Web 应用，生产构建与开发环境使用同一套领域规则、应用服务和浏览器仓储。
 
----
+- 学习数据统一保存在 IndexedDB（`fold-db`）；存储不可用时依次降级到 `localStorage`、内存。
+- BYOK 密钥保存在独立浏览器 `CredentialStore`，可选 `sessionStorage` 或 `localStorage`，不进入学习数据库或导出快照。同源脚本可访问浏览器凭据，不能将其视为系统密钥保险库。
+- 引导学习与工作台共享来源、概念、卡片、复习记录和 `fold-sm2e-1` 调度器。
 
-## 核心产品流程：双模式互通
+实现与数据边界见 [架构说明](docs/ARCHITECTURE-RATIONALIZATION.md)。
 
-1. **引导式离线学习（Guided Study）**
-   - **选科目与自定义资料**：支持关键词/子串检索 **5 个内置专题**（`物理 · 光的反射`、`数学 · 一元一次方程`、`Python · 控制流`、`网络 · HTTP 请求与响应`、`化学 · 氧化还原反应`），并支持切换**自定义资料**粘贴 40 字以上的笔记或课文片段直接生成课程。
-   - **确认外发与生成**：明确展示资料出处、正文摘要与发送端点，用户确认后才发送请求；生成过程严格校验结构与逐句引用，失败不落半节课。
-   - **离线学习与换课**：课程保存于本机 SQLite，断网或密钥失效仍可读讲解、作答、标记「想不起来」与自评排期；完成后可随时「学习新主题」或切换至完整工作台。
-2. **完整阅读制卡工作台（Workbench）**
-   - **阅读与逐字锚定**：导入 Markdown / 纯文本或外部片段，支持来源多版本（R1/R2…）；在阅读页划词可直接**「开分叉」**深入追问，或点击**「从选区建卡」**离线创建带 UTF-16 逐字锚定证据的草稿卡。
-   - **主动回忆与严谨批改**：领题阶段隐藏参考答案；作答支持「想不起来」、草稿暂存与主动「改为自评」；AI 批改严格校验逐字证据引用；提出异议后将锁定直接确认，须重评或改用自评后才写入排期。
-   - **概念级调度 `fold-sm2e-1`**：评级 `0–3`（忘记 / 困难 / 正确 / 轻松），默认每日 `10` 个新概念、`50` 个到期复习；遗忘重学（`relearning`）概念严格保留到期校验，不会混作新卡；跳过空白题自动避开原地死循环。
+## 新手开始学习
 
----
+`OnboardingScreen`（`src/screens/Onboarding.tsx`）提供免密钥的 10 秒上手入口。三步价值说明依次展示「选主题或上传笔记」「自动拆卡与阅读」「先回忆再看答案，SM-2 自动排期」；点击 **「使用演示模式体验（免 API Key）」** 后可在浏览器内零外发生成演示课程。10 秒指快速进入体验，不是完整课程学习时长。
 
-## 界面与凭据安全
+- 选择 5 个内置专题：光的反射、一元一次方程、Python 控制流、HTTP 请求与响应、氧化还原反应。
+- 自定义资料支持粘贴或上传 `.txt` / `.md` 文件，提供「英语高频词组」「计算机网络考点」「经济学基础概念」3 个入门模板。
+- 演示课程从自定义原文离线提取定义、条件和结论；引文保留原文逐字内容，并在保存时绑定准确 UTF-16 偏移。演示反馈明确标为模拟。
+- 可跳过引导进入工作台，或连接自己的模型。真实模型请求前展示资料及发送目标，课程保存后可离线阅读、回忆与自评。
 
-- **界面形态**：支持胶囊、面板、全景三栏、独立复习、设置与引导模式；全应用统一采用「纸色 / 墨色」双主题，切页保留用户工作上下文。
-- **凭据存储与备份脱敏**：
-  - Guided 向导与工作台模型设置共享安全凭据存储（Windows 优先使用系统凭据管理器；受限会话或非 Windows 环境自动回退至独立加密隔离的本地保险库文件 `.fold-vault`，不写入 `fold.db`）。
-  - 数据库备份（`.db`）在生成快照后会自动清空所有敏感配置键，并执行 `PRAGMA integrity_check`；TSV / JSON 导出亦不包含任何密钥。
+## 批量导入与阅读拆卡
 
----
+**批量导入卡片**：`BatchCardImportModal`（`src/components/BatchCardImportModal.tsx`）将输入规范化后交给 `src/domain/batch-cards.ts` 解析，支持：
 
-## 技术栈
+| 格式 | 示例 |
+| --- | --- |
+| 问答块 | `Q: 问题` / `A: 答案`，也支持 `问:` / `答:` |
+| 分隔文本 | `术语：定义`、`问题 \| 答案` |
+| Anki TSV | `问题\t答案`（`\t` 表示实际制表符） |
+| Markdown | `##` / `###` 标题配正文，或 `- 问题：答案` 列表项 |
 
-- **桌面端**：Tauri 2（Rust）+ React 19 + TypeScript + Vite 8 + Zustand
-- **数据层**：`rusqlite` / SQLite（WAL）+ 自研简化 SM-2 调度器 `fold-sm2e-1`
-- **模型接入**：引导模式默认连接 DeepSeek；工作台设置支持 DeepSeek、OpenAI、OpenRouter、Ollama 及任意 OpenAI 兼容 `/chat/completions` 端点
-- **浏览器预览**：`src/mock/guided-study.ts` 与 `src/mock/backend.ts` 提供零外发的 `localStorage` 模拟后端（界面明确标注演示/模拟，仅用于前端开发与界面回归）
+输入时实时识别格式、预览卡片并列出跳过项；可直接启用加入复习队列，或先存为草稿。卡片页支持按概念、题目或答案搜索，并提供 **「一键收下草稿」** 批量启用。
 
----
+**阅读页离线拆卡**：点击 **「一键拆为草稿卡」**，调用 `extractDraftCardsFromSource`，从所选来源修订提取要点，保存带 `quoteExact`、`startUtf16` / `endUtf16` 和来源修订绑定的草稿卡。无需模型请求，重复问题会跳过；草稿须收下后才进入复习队列。也可划词「从选区建卡」或「开分叉」追问。
 
-## 快速开始与测试
+## 复习、自由刷题与学习洞察
 
-前置依赖：Node.js 24 LTS、Rust stable、Windows 下需 WebView2 Runtime 与 Visual Studio C++ Build Tools。
+- **正式复习**：主动回忆前隐藏参考答案，支持自评或 AI 批改、异议处理与幂等确认。`fold-sm2e-1` 使用 `0–3` 评级（忘记 / 困难 / 正确 / 轻松），默认每日 10 个新概念、50 个到期复习；`relearning` 按到期复习处理。
+- **自由刷题 / Cram**：`PracticeScreen`（`src/screens/Practice.tsx`）支持全部启用卡、薄弱题、按来源筛选与乱序。遵守 **A13 盲测**：先回忆，再主动显示答案；「已掌握」与「再练一遍」只改变本轮界面状态。遵守 **A36 只读隔离**：不修改 `dueOn`、`completedToday` 或复习历史，不消耗正式复习额度。
+- **学习洞察**：`InsightsCard`（`src/components/InsightsCard.tsx`）与 `src/domain/insights.ts` 提供新卡、巩固中、已掌握、薄弱四档分布、逾期徽标和七日到期预测。`BeginnerGuideCard`（`src/components/BeginnerGuideCard.tsx`）提供可收起的新手指引，收起状态在浏览器保留。
+
+## 离线、模型与数据
+
+PWA 外壳由 `public/manifest.webmanifest`、`public/sw.js` 和 `public/icon.svg` 提供。Manifest 使用 `standalone` 显示模式；`src/main.tsx` 仅在生产环境且 `!navigator.webdriver` 时注册 Service Worker。它只处理同源 `GET` 导航与静态资源，跳过 `POST` 及跨源 LLM 端点。先在线访问并缓存应用资源后，可离线打开已缓存外壳并使用本地学习数据。
+
+`src/services/llm.ts` 统一接入 DeepSeek、OpenAI、OpenRouter、Ollama 和自定义 OpenAI 兼容 `/chat/completions` 端点，支持 SSE、请求取消与引文校验。浏览器直连需端点允许当前站点的 CORS；真实模型功能需要可用网络及对应配置。
+
+设置页支持 `fold-export/1` JSON 快照导出与校验后导入恢复，以及 6 列 Anki TSV 导出；密钥不进入导出包。清除站点数据会删除本地学习数据，需保留时应先导出快照。
+
+## 开发与验证
+
+准备 Node.js 和 npm（建议 Node.js 24 LTS）：
 
 ```powershell
 npm install
-npm run tauri:dev
-```
-
-浏览器开发预览（不连接真实模型）：
-
-```powershell
 npm run dev
-# 默认打开引导式学习预览：http://127.0.0.1:1420/
-# 如需直接打开工作台预览：http://127.0.0.1:1420/?legacy=1
 ```
 
-生产构建与测试验证：
+开发地址：`http://127.0.0.1:1420/`。生产构建输出到 `dist/`：
 
 ```powershell
-npm run typecheck
-npm test
 npm run build
-cargo test --manifest-path src-tauri/Cargo.toml --no-default-features
-npm run test:e2e
-
-# 桌面端产物构建
-npm run tauri:build      # 裸 EXE：src-tauri/target/release/fold.exe
-npm run tauri:installer  # 中文 NSIS 安装包：src-tauri/target/release/bundle/nsis/
+npm run preview
 ```
 
-可选真实模型端到端验收（默认忽略，需显式提供环境变量）：
+| 检查 | 命令与范围 |
+| --- | --- |
+| 单元测试 | `npm test` → `vitest run`：11 个测试文件、98 项测试 |
+| 类型检查 | `npm run typecheck` → `tsc --noEmit --pretty false`；启用 `strict`、`noUnusedLocals`、`noUnusedParameters` |
+| 生产构建 | `npm run build` → `tsc --noEmit && vite build` |
+| 端到端测试 | `npm run test:e2e` → `playwright test`：Tier 1–5 共 146 项（Tier 1–4 为 140 项，Tier 5 新手主流程为 6 项） |
 
-```powershell
-$env:FOLD_REAL_BASE_URL = 'https://your-endpoint/v1'
-$env:FOLD_REAL_MODEL = 'your-model'
-$env:FOLD_REAL_API_KEY = '...'
+E2E 前先运行 `npm run build`。`playwright.config.ts` 在 `http://127.0.0.1:4173` 启动生产 `vite preview` 服务，读取 `dist/`；默认使用已安装的 Chrome，可通过 `PW_CHANNEL` 指定浏览器通道。
 
-cargo test --manifest-path src-tauri/Cargo.toml real_model_end_to_end -- --ignored --nocapture
-```
-
----
-
-## 数据目录与环境变量
-
-默认数据目录由 Tauri `app_data_dir` 决定，可通过 `FOLD_DATA_DIR` 覆盖：
-
-```powershell
-$env:FOLD_DATA_DIR = 'H:\path\to\fold-data'
-```
-
-目录包含 `fold.db`（WAL/SHM）与受保护的凭据保险库（如触发回退存储）。删除来源采用软删除归档，相关卡片自动暂停并保留历史复习记录。
+Tier 1–4 覆盖核心流程、边界、跨功能交互与完整旅程；`e2e/tier5-mainstream-beginner.spec.ts` 覆盖免密钥课程、批量导入与搜索、阅读拆卡与收下草稿、洞察与指引收起、自由刷题隔离，以及 Manifest 和移动端/桌面端布局。

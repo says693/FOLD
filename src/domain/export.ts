@@ -38,6 +38,17 @@ export function isSecretSettingKey(key: string): boolean {
   return /api[_-]?key|token|secret/i.test(key);
 }
 
+export function redactSecretText(text: string, knownSecret?: string): string {
+  let result = text;
+  const secret = knownSecret?.trim();
+  if (secret && secret.length >= 4) result = result.split(secret).join('[密钥已隐藏]');
+  result = result
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Bearer [密钥已隐藏]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[密钥已隐藏]')
+    .replace(/((?:api[_-]?key|token|secret)\s*[:=]\s*["']?)[^\s"',;]{6,}/gi, '$1[密钥已隐藏]');
+  return result;
+}
+
 function originLabel(origin: string): string {
   if (origin === 'source_exact') return '原题';
   if (origin === 'adapted') return '改编';
@@ -174,7 +185,10 @@ export function serializeJsonSnapshot(
     ...m,
     meta: stripSecretsFromObject(m.meta),
   }));
-  const attempts = state.attempts.map((a) => ({ ...a }));
+  const attempts = state.attempts.map((a) => ({
+    ...a,
+    aiError: typeof a.aiError === 'string' ? redactSecretText(a.aiError) : a.aiError,
+  }));
   const reviews = state.reviews.map((r) => ({ ...r }));
   const dailyAssignments = state.dailyAssignments.map((d) => ({ ...d }));
   const objections = state.objections.map((o) => ({ ...o }));

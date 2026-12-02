@@ -30,6 +30,7 @@ function activeNavKey(view: View): NavKey | null {
     case 'card':
       return 'cards';
     case 'review':
+    case 'practice':
       return 'review';
     case 'settings':
       return 'settings';

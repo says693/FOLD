@@ -625,11 +625,7 @@ test.describe('Tier 1 — F7: Session/Panorama Fork, SSE Streaming & Card Draft'
     const composerInput = page.locator('textarea').last();
     await composerInput.fill('请用一句话概括移盒条件。');
     await composerInput.press('Enter');
-
-    const consentDialog = page.getByRole('dialog').filter({ hasText: /发送|模型|范围/ }).first();
-    if (await consentDialog.isVisible().catch(() => false)) {
-      await confirmCloudConsent(page);
-    }
+    await confirmCloudConsent(page);
 
     await expect(page.getByText('登记前必须先核对编号，完成后再移入绿色盒。')).toBeVisible();
     expect(mock.calls.some((c) => c.isChatRequest)).toBe(true);
@@ -693,11 +689,7 @@ test.describe('Tier 1 — F7: Session/Panorama Fork, SSE Streaming & Card Draft'
     await page.locator('.recent-row', { hasText: '青石镇登记顺序讨论' }).click();
 
     await page.getByRole('button', { name: /收成卡片/ }).first().click();
-
-    const consentDialog = page.getByRole('dialog').filter({ hasText: /发送|模型|范围/ }).first();
-    if (await consentDialog.isVisible().catch(() => false)) {
-      await confirmCloudConsent(page);
-    }
+    await confirmCloudConsent(page);
 
     await expect(page.getByRole('heading', { name: /登记完成后条目应该如何处理/ })).toBeVisible();
     await expect(page.getByText('草稿').first()).toBeVisible();

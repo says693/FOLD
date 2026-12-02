@@ -14,7 +14,7 @@ export function ReviewResultPanel({ result, onNext, onToday, onOpenCard }: Revie
     <div className="result-screen">
       <div className="result-seal">
         {result.intervalDays}
-        <span style={{ position: 'absolute', bottom: 22, fontSize: 9, fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}>
+        <span style={{ position: 'absolute', bottom: 22, fontSize: 11, fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}>
           天
         </span>
       </div>
@@ -47,9 +47,10 @@ interface ReviewEmptyProps {
   outcome: TaskOutcome | null;
   onToday: () => void;
   onLibrary: () => void;
+  onPractice?: () => void;
 }
 
-export function ReviewEmpty({ outcome, onToday, onLibrary }: ReviewEmptyProps) {
+export function ReviewEmpty({ outcome, onToday, onLibrary, onPractice }: ReviewEmptyProps) {
   const stats = outcome?.stats;
   const blocked = outcome?.blocked[0];
 
@@ -85,6 +86,7 @@ export function ReviewEmpty({ outcome, onToday, onLibrary }: ReviewEmptyProps) {
         <button type="button" className="btn btn-ghost" onClick={onLibrary}>
           去读一段
         </button>
+        {onPractice ? <button type="button" className="btn btn-ghost" onClick={onPractice}>自由刷题</button> : null}
       </div>
     </div>
   );

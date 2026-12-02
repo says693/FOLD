@@ -8,6 +8,7 @@ import {
   validateCardDraft,
   validateOriginAndEvidence,
 } from '../domain/cards';
+import { extractCardsFromMarkdownSource } from '../domain/batch-cards';
 import {
   EXPORT_FORMAT,
   serializeAnkiTsv,
@@ -15,6 +16,7 @@ import {
   validateAndParseJsonSnapshot,
   type AnkiExportRow,
 } from '../domain/export';
+import { computeLearningInsights } from '../domain/insights';
 import {
   SCHEDULER_ID,
   addDaysIso,
@@ -47,8 +49,11 @@ import {
   type AttemptView,
   type BlockedConcept,
   type BooleanResult,
+  type BatchImportResult,
+  type BatchParsedCard,
   type CardDetail,
   type CardDraftInput,
+  type CardMode,
   type CardRecord,
   type CardRevisionInput,
   type CardRevisionRecord,
@@ -63,6 +68,7 @@ import {
   type DailyAssignmentRecord,
   type DayCount,
   type ExportResult,
+  type ExtractCardsResult,
   type Feedback,
   type FoldDatabaseState,
   type FoldExportSnapshot,
@@ -71,6 +77,7 @@ import {
   type GuidedSource,
   type GuidedStatus,
   type ImportSourceInput,
+  type LearningInsights,
   type MessageRecord,
   type MessageView,
   type ModelConfig,
@@ -78,6 +85,8 @@ import {
   type ModelStatus,
   type Overview,
   type PreparedLesson,
+  type PracticeCardItem,
+  type PracticeScope,
   type ProviderId,
   type QueuePreview,
   type QueueStats,
@@ -1452,6 +1461,281 @@ export class FoldRepository {
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .map((c) => this.buildCardSummary(state, c)),
     );
+  }
+
+  async batchCreateCards(
+    items: BatchParsedCard[],
+    options: { autoAccept?: boolean; mode?: CardMode } = {},
+  ): Promise<BatchImportResult> {
+    return this.mutate((state) => {
+      if (items.length === 0) {
+        throw new DomainError('empty_batch', '批量导入至少需要一张有效卡片。');
+      }
+      const now = this.nowIso();
+      const autoAccepted = options.autoAccept === true;
+      const mode = options.mode ?? 'self';
+      const created: CardRecord[] = [];
+      for (const item of items) {
+        const conceptName = item.conceptName.trim() || Array.from(item.question.trim()).slice(0, 48).join('');
+        const validated = validateCardDraft({
+          conceptName,
+          question: item.question,
+          answer: item.answer,
+          mode,
+          exerciseOrigin: 'unspecified',
+          evidenceExcerpt: '',
+          chunk: null,
+        });
+        let concept = state.concepts.find(
+          (candidate) =>
+            candidate.archivedAt === null &&
+            candidate.name === validated.conceptName &&
+            candidate.sourceId === null,
+        );
+        if (!concept) {
+          concept = {
+            id: makeId('con'),
+            sourceId: null,
+            chunkId: null,
+            name: validated.conceptName,
+            origin: 'batch_import',
+            ...defaultScheduleState(),
+            lastReviewedAt: null,
+            scheduler: SCHEDULER_ID,
+            createdAt: now,
+            archivedAt: null,
+          };
+          state.concepts.push(concept);
+        }
+        const cardId = makeId('crd');
+        const revisionId = makeId('crv');
+        const card: CardRecord = {
+          id: cardId,
+          conceptId: concept.id,
+          sessionId: null,
+          kind: 'recall',
+          status: autoAccepted ? 'active' : 'draft',
+          mode,
+          currentRevisionId: revisionId,
+          pausedReason: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+        };
+        const revision: CardRevisionRecord = {
+          id: revisionId,
+          cardId,
+          revisionNo: 1,
+          question: validated.question,
+          answer: validated.answer,
+          evidenceChunkId: null,
+          evidenceExcerpt: '',
+          exerciseOrigin: 'unspecified',
+          originNote: '批量导入',
+          createdAt: now,
+        };
+        state.cards.push(card);
+        state.cardRevisions.push(revision);
+        created.push(card);
+      }
+      state.onboarded = true;
+      state.study.onboarded = true;
+      return {
+        createdCount: created.length,
+        autoAccepted,
+        cards: created.map((card) => this.buildCardSummary(state, card)),
+      };
+    });
+  }
+
+  async batchAcceptDrafts(cardIds?: string[]): Promise<{ acceptedCount: number }> {
+    return this.mutate((state) => {
+      const filter = cardIds ? new Set(cardIds) : null;
+      let acceptedCount = 0;
+      const now = this.nowIso();
+      for (const card of state.cards) {
+        if (
+          card.archivedAt !== null ||
+          card.status !== 'draft' ||
+          (filter !== null && !filter.has(card.id))
+        ) {
+          continue;
+        }
+        card.status = 'active';
+        card.pausedReason = null;
+        card.updatedAt = now;
+        acceptedCount += 1;
+      }
+      return { acceptedCount };
+    });
+  }
+
+  async extractDraftCardsFromSource(
+    sourceId: string,
+    revisionId?: string | null,
+  ): Promise<ExtractCardsResult> {
+    return this.mutate((state) => {
+      const source = state.sources.find((item) => item.id === sourceId && item.archivedAt === null);
+      if (!source) throw new DomainError('source_not_found', '找不到可用的原文来源。');
+      const revisions = state.sourceRevisions
+        .filter((revision) => revision.sourceId === sourceId)
+        .sort((left, right) => right.revisionNo - left.revisionNo);
+      const revision = revisionId
+        ? revisions.find((item) => item.id === revisionId)
+        : revisions[0];
+      if (!revision) throw new DomainError('revision_not_found', '找不到指定的原文修订。');
+
+      const candidates = extractCardsFromMarkdownSource(revision.content, source.title);
+      const cardsForSource = state.cards.filter((card) => {
+        if (card.archivedAt !== null || card.status === 'archived') return false;
+        const concept = state.concepts.find((item) => item.id === card.conceptId);
+        const currentRevision = state.cardRevisions.find((item) => item.id === card.currentRevisionId);
+        const chunk = currentRevision?.evidenceChunkId
+          ? state.chunks.find((item) => item.id === currentRevision.evidenceChunkId)
+          : undefined;
+        return concept?.sourceId === sourceId || chunk?.sourceId === sourceId;
+      });
+      const existingQuestions = new Set(
+        cardsForSource
+          .map((card) => state.cardRevisions.find((item) => item.id === card.currentRevisionId)?.question)
+          .filter((question): question is string => Boolean(question))
+          .map((question) => question.replace(/\s+/g, '').toLocaleLowerCase()),
+      );
+
+      let skippedDuplicates = 0;
+      const created: CardRecord[] = [];
+      const now = this.nowIso();
+      let ordinal = state.chunks
+        .filter((chunk) => chunk.revisionId === revision.id)
+        .reduce((max, chunk) => Math.max(max, chunk.ordinal), 0);
+      for (const candidate of candidates) {
+        const questionKey = candidate.question.replace(/\s+/g, '').toLocaleLowerCase();
+        if (existingQuestions.has(questionKey)) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        existingQuestions.add(questionKey);
+        const chunkId = makeId('chk');
+        const chunk: ChunkRecord = {
+          id: chunkId,
+          sourceId,
+          revisionId: revision.id,
+          ordinal: ++ordinal,
+          heading: candidate.heading,
+          locator: candidate.locator,
+          quoteExact: candidate.quoteExact,
+          prefix: candidate.prefix,
+          suffix: candidate.suffix,
+          startUtf16: candidate.startUtf16,
+          endUtf16: candidate.endUtf16,
+          createdAt: now,
+        };
+        state.chunks.push(chunk);
+        let concept = state.concepts.find(
+          (item) =>
+            item.archivedAt === null &&
+            item.sourceId === sourceId &&
+            item.name === candidate.conceptName,
+        );
+        if (!concept) {
+          concept = {
+            id: makeId('con'),
+            sourceId,
+            chunkId,
+            name: candidate.conceptName,
+            origin: 'source_extraction',
+            ...defaultScheduleState(),
+            lastReviewedAt: null,
+            scheduler: SCHEDULER_ID,
+            createdAt: now,
+            archivedAt: null,
+          };
+          state.concepts.push(concept);
+        }
+        const cardId = makeId('crd');
+        const cardRevisionId = makeId('crv');
+        const card: CardRecord = {
+          id: cardId,
+          conceptId: concept.id,
+          sessionId: null,
+          kind: 'recall',
+          status: 'draft',
+          mode: 'self',
+          currentRevisionId: cardRevisionId,
+          pausedReason: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+        };
+        const cardRevision: CardRevisionRecord = {
+          id: cardRevisionId,
+          cardId,
+          revisionNo: 1,
+          question: candidate.question,
+          answer: candidate.answer,
+          evidenceChunkId: chunkId,
+          evidenceExcerpt: candidate.quoteExact,
+          exerciseOrigin: 'adapted',
+          originNote: '从原文智能拆卡 · 待确认',
+          createdAt: now,
+        };
+        state.cards.push(card);
+        state.cardRevisions.push(cardRevision);
+        created.push(card);
+      }
+      state.onboarded = true;
+      state.study.onboarded = true;
+      return {
+        createdCount: created.length,
+        skippedDuplicates,
+        cards: created.map((card) => this.buildCardSummary(state, card)),
+      };
+    });
+  }
+
+  async getLearningInsights(): Promise<LearningInsights> {
+    return this.readOnly((state) =>
+      computeLearningInsights(state.concepts, state.cards, state.sources, this.todayKey(state)),
+    );
+  }
+
+  async listPracticeCards(scope: PracticeScope = { kind: 'all' }): Promise<PracticeCardItem[]> {
+    return this.readOnly((state) => {
+      const items = state.cards.flatMap((card) => {
+        if (card.archivedAt !== null || card.status !== 'active') return [];
+        const concept = state.concepts.find((item) => item.id === card.conceptId);
+        if (!concept || concept.archivedAt !== null) return [];
+        if (scope.kind === 'weak' && concept.state !== 'relearning' && concept.lapses < 2) return [];
+        const revision = state.cardRevisions.find((item) => item.id === card.currentRevisionId);
+        if (!revision) return [];
+        const chunk = revision.evidenceChunkId
+          ? state.chunks.find((item) => item.id === revision.evidenceChunkId)
+          : undefined;
+        const sourceId = chunk?.sourceId ?? concept.sourceId;
+        const source = sourceId ? state.sources.find((item) => item.id === sourceId) : undefined;
+        if (scope.kind === 'source' && sourceId !== (scope.sourceId ?? null)) return [];
+        return [{
+          cardId: card.id,
+          conceptId: concept.id,
+          conceptName: concept.name,
+          question: revision.question,
+          answer: revision.answer,
+          evidenceExcerpt: revision.evidenceExcerpt,
+          sourceTitle: source?.title ?? null,
+          sourceId: source?.id ?? null,
+          lapses: concept.lapses,
+          state: concept.state,
+          dueOn: concept.dueOn,
+        }];
+      });
+      if (scope.shuffle) {
+        for (let index = items.length - 1; index > 0; index -= 1) {
+          const swapIndex = Math.floor(Math.random() * (index + 1));
+          [items[index], items[swapIndex]] = [items[swapIndex], items[index]];
+        }
+      }
+      return items;
+    });
   }
 
   async getCardDetail(cardId: string): Promise<CardDetail> {
