@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileText } from 'lucide-react';
 
 import { Modal } from '@/components/Modal';
@@ -28,8 +28,20 @@ export function PrintSheetModal({
   const [mode, setMode] = useState<PrintSheetMode>('study');
   const [includeTags, setIncludeTags] = useState(true);
   const [includeSource, setIncludeSource] = useState(true);
+  const activeUrlsRef = useRef<Map<string, number>>(new Map());
   const disabled = loading || cards.length === 0;
   const safeBase = safeFileBase(title);
+
+  useEffect(() => {
+    const activeUrls = activeUrlsRef.current;
+    return () => {
+      for (const [url, timer] of activeUrls) {
+        window.clearTimeout(timer);
+        URL.revokeObjectURL(url);
+      }
+      activeUrls.clear();
+    };
+  }, []);
 
   function buildHtml(): string {
     return buildPrintableStudySheetHtml(cards, {
@@ -52,7 +64,11 @@ export function PrintSheetModal({
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const win = window.open(url, '_blank', 'noopener,noreferrer');
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const timer = window.setTimeout(() => {
+      activeUrlsRef.current.delete(url);
+      URL.revokeObjectURL(url);
+    }, 60_000);
+    activeUrlsRef.current.set(url, timer);
     if (!win) {
       downloadText(`${safeBase}.html`, html, 'text/html;charset=utf-8');
       toast('info', '浏览器拦截了弹窗，已自动下载离线打印页');

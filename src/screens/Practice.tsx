@@ -6,6 +6,7 @@ import { FocusTimerPill } from '@/components/FocusTimerPill';
 import { SpeakButton } from '@/components/SpeakButton';
 import { EmptyState, Loading } from '@/components/ui';
 import { hasCloze } from '@/domain/cloze';
+import { deleteCramPreset, loadCramPresets, saveCramPreset, type CramPreset } from '@/domain/cram-presets';
 import { buildMultipleChoiceQuestion } from '@/domain/quiz';
 import type { LearningInsights, PracticeCardItem, PracticeScope, TagCount } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
@@ -20,6 +21,7 @@ const ContrastModal = lazy(() => import('@/components/ContrastModal').then((modu
 export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const navigate = useApp((state) => state.navigate);
   const goBack = useApp((state) => state.goBack);
+  const toast = useApp((state) => state.toast);
   const initialScope = scope ?? { kind: 'all' as const };
   const [kind, setKind] = useState<PracticeScope['kind']>(initialScope.kind);
   const [sourceId, setSourceId] = useState(initialScope.sourceId ?? '');
@@ -37,6 +39,9 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const [quizPool, setQuizPool] = useState<PracticeCardItem[]>([]);
   const [index, setIndex] = useState(0);
   const [mode, setMode] = useState<PracticeMode>('recall');
+  const [presets, setPresets] = useState<CramPreset[]>(loadCramPresets);
+  const [presetSaveOpen, setPresetSaveOpen] = useState(false);
+  const [presetName, setPresetName] = useState('');
   const [revealed, setRevealed] = useState(false);
   const [recall, setRecall] = useState('');
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
@@ -272,6 +277,31 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
     touchStart.current = null;
   };
 
+  function applyPreset(preset: CramPreset) {
+    setAutoAudio(false);
+    cancelAutoAudio();
+    setSelectedChoiceId(null);
+    setRevealed(false);
+    setRecall('');
+    touchStart.current = null;
+    setMode(preset.mode);
+    setKind(preset.scope.kind);
+    setSourceId(preset.scope.sourceId ?? '');
+    setTag(preset.scope.tag ?? '');
+    setShuffle(Boolean(preset.scope.shuffle));
+  }
+
+  function savePreset() {
+    try {
+      setPresets(saveCramPreset({ name: presetName, scope: currentScope, mode }));
+      setPresetSaveOpen(false);
+      setPresetName('');
+      toast('success', '练习预设已保存');
+    } catch (err) {
+      toast('error', '预设没有保存', normalizeError(err).message);
+    }
+  }
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -389,6 +419,46 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
           <button type="button" aria-pressed={mode === 'recall'} className={mode === 'recall' ? 'active' : ''} onClick={() => setPracticeMode('recall')}>主动回忆</button>
           <button type="button" aria-pressed={mode === 'quiz'} className={mode === 'quiz' ? 'active' : ''} onClick={() => setPracticeMode('quiz')}>四选一速测</button>
         </div>
+      </div>
+
+      <div className="cram-presets-bar">
+        {presets.map((preset) => (
+          <span key={preset.id} className="cram-preset-pill">
+            <button type="button" className="cram-preset-apply" onClick={() => applyPreset(preset)}>{preset.name}</button>
+            <button
+              type="button"
+              className="cram-preset-del"
+              aria-label={`删除预设 ${preset.name}`}
+              onClick={() => {
+                setPresets(deleteCramPreset(preset.id));
+                toast('info', '练习预设已删除', preset.name);
+              }}
+            >×</button>
+          </span>
+        ))}
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          aria-expanded={presetSaveOpen}
+          onClick={() => {
+            setPresetSaveOpen((open) => !open);
+            setPresetName('');
+          }}
+        >保存当前组合</button>
+        {presetSaveOpen ? (
+          <form className="cram-preset-save-row" onSubmit={(event) => { event.preventDefault(); savePreset(); }}>
+            <input
+              className="input"
+              aria-label="预设名称"
+              placeholder="给当前组合起个名字"
+              maxLength={40}
+              value={presetName}
+              onChange={(event) => setPresetName(event.target.value)}
+            />
+            <button type="submit" className="btn btn-sm btn-primary" disabled={!presetName.trim()}>保存</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setPresetSaveOpen(false); setPresetName(''); }}>取消</button>
+          </form>
+        ) : null}
       </div>
 
       <div className="practice-scroll">

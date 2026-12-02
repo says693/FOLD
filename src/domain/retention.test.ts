@@ -84,6 +84,35 @@ describe('computeRetentionAnalytics', () => {
     expect(result.timeSlots.reduce((sum, slot) => sum + slot.count, 0)).toBe(1);
   });
 
+  it.each([-1, 4, 1.5, NaN])('completely skips invalid grade %s', (grade) => {
+    const invalid = review(grade as ReviewInput['grade']);
+    const valid = [
+      review(0),
+      review(3, new Date(now.getTime() - 8 * DAY_MS)),
+      review(2, new Date(now.getTime() - 31 * DAY_MS)),
+    ];
+    expect(computeRetentionAnalytics([invalid], now)).toEqual(computeRetentionAnalytics([], now));
+    expect(computeRetentionAnalytics([...valid, invalid], now))
+      .toEqual(computeRetentionAnalytics(valid, now));
+  });
+
+  it('assigns the same UTC timestamp to time slots in the requested time zone', () => {
+    const reviews: ReviewInput[] = [{ grade: 2, reviewedAt: '2026-12-02T14:00:00.000Z' }];
+    const clock = new Date('2026-12-03T00:00:00.000Z');
+    const newYork = computeRetentionAnalytics(reviews, clock, 'America/New_York');
+    const shanghai = computeRetentionAnalytics(reviews, clock, 'Asia/Shanghai');
+    expect(newYork.timeSlots.find((slot) => slot.count > 0))
+      .toMatchObject({ slot: 'morning', count: 1, retentionPct: 100 });
+    expect(shanghai.timeSlots.find((slot) => slot.count > 0))
+      .toMatchObject({ slot: 'evening', count: 1, retentionPct: 100 });
+  });
+
+  it('falls back to local hours for an invalid time zone', () => {
+    const reviews = [...atHour(6, 5, 4), ...atHour(19, 5, 3)];
+    expect(computeRetentionAnalytics(reviews, now, 'not-a-timezone'))
+      .toEqual(computeRetentionAnalytics(reviews, now));
+  });
+
   it('assigns all 24 local hours to the exact fixed buckets', () => {
     const result = computeRetentionAnalytics(Array.from({ length: 24 }, (_, hour) => (
       review(hour % 2 === 0 ? 2 : 0, new Date(2026, 11, 2, hour))

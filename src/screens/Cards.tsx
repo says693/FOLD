@@ -26,6 +26,7 @@ const BatchCardImportModal = lazy(() => import('@/components/BatchCardImportModa
 const DedupCardsModal = lazy(() => import('@/components/DedupCardsModal').then((m) => ({ default: m.DedupCardsModal })));
 const StudyPackModal = lazy(() => import('@/components/StudyPackModal').then((m) => ({ default: m.StudyPackModal })));
 const PrintSheetModal = lazy(() => import('@/components/PrintSheetModal').then((module) => ({ default: module.PrintSheetModal })));
+const DeckHealthModal = lazy(() => import('@/components/DeckHealthModal').then((module) => ({ default: module.DeckHealthModal })));
 
 const FILTERS: { key: string; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -58,6 +59,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
   const [batchOpen, setBatchOpen] = useState(false);
   const [studyPackOpen, setStudyPackOpen] = useState(false);
   const [dedupOpen, setDedupOpen] = useState(false);
+  const [healthOpen, setHealthOpen] = useState(false);
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkTag, setBulkTag] = useState('');
@@ -341,6 +343,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => navigate({ name: 'mistakes' })}>错题本</button>
             <button type="button" className={`btn btn-sm ${bulkMode ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setBulkMode((current) => !current); if (bulkMode) setSelectedIds([]); }}>批量管理</button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDedupOpen(true)}>查重清理</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setHealthOpen(true)}>卡片体检</button>
             {draftIds.length > 0 ? (
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => void acceptDrafts()}>
                 一键收下草稿 ({draftIds.length})
@@ -619,6 +622,16 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
             cards={printCards}
             loading={printLoading}
             onClose={closePrintSheet}
+          />
+        ) : null}
+      </Suspense>
+
+      <Suspense fallback={null}>
+        {healthOpen ? (
+          <DeckHealthModal
+            open={healthOpen}
+            onClose={() => setHealthOpen(false)}
+            onOpenCard={(cardId) => navigate({ name: 'card', cardId })}
           />
         ) : null}
       </Suspense>

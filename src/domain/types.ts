@@ -32,6 +32,15 @@ export type MessageStatus = 'streaming' | 'complete' | 'failed' | 'aborted';
 export type SchedulerId = 'fold-sm2e-1';
 export type ReviewGrade = 0 | 1 | 2 | 3;
 
+export interface IntervalPreview {
+  intervalDays: number;
+  dueOn: string;
+  state: ScheduleStateName;
+  label: string;
+}
+
+export type IntervalPreviews = Record<ReviewGrade, IntervalPreview>;
+
 export interface ApiError {
   code: string;
   message: string;
@@ -622,6 +631,7 @@ export interface Task {
   dueOn: string | null;
   attempt: AttemptView;
   stats: QueueStats;
+  intervalPreviews?: IntervalPreviews;
 }
 
 export interface TaskOutcome {

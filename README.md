@@ -42,7 +42,7 @@
 - **自由刷题 / Cram**：`PracticeScreen`（`src/screens/Practice.tsx`）支持全部启用卡、薄弱题、按来源筛选与乱序。遵守 **A13 盲测**：先回忆，再主动显示答案；「已掌握」与「再练一遍」只改变本轮界面状态。遵守 **A36 只读隔离**：不修改 `dueOn`、`completedToday` 或复习历史，不消耗正式复习额度。
 - **学习洞察**：`InsightsCard`（`src/components/InsightsCard.tsx`）与 `src/domain/insights.ts` 提供新卡、巩固中、已掌握、薄弱四档分布、逾期徽标和七日到期预测。`BeginnerGuideCard`（`src/components/BeginnerGuideCard.tsx`）提供可收起的新手指引，收起状态在浏览器保留。
 
-## Wave 1–6 功能
+## Wave 1–7 功能
 
 - **Wave 1**：卡片题面支持 `{{...}}` 与 `{{c1::答案::提示}}` 挖空语法；`src/domain/cloze.ts` 解析挖空，`src/components/ClozeText.tsx` 在揭示前遮住答案。卡片标签通过 `TagCount`、`listTags`、`updateCardTags` 管理，卡片列表支持多选与 `bulkUpdateCards` 批量操作。`src/data/starter-packs.ts` 提供 6 组精选学习包；`.foldpack.json` 使用 `fold-pack/1` 格式，通过 `src/domain/study-pack.ts` 校验和序列化，并由 `src/components/StudyPackModal.tsx` 导入或导出。
 - **Wave 2**：错题本由 `src/domain/mistakes.ts` 汇总，`src/screens/Mistakes.tsx` 提供筛选和 Markdown 导出。`src/domain/study-plan.ts` 与 `src/components/ExamGoalCard.tsx` 根据考试日期给出倒计时和每日配额建议。`src/domain/insights.ts` 与 `src/components/InsightsCard.tsx` 展示 84 天复习热力图。`src/lib/speech.ts` 和 `src/components/SpeakButton.tsx` 使用浏览器 Web Speech API 朗读；挖空题在答案揭示前按遮罩文本朗读。`src/components/FocusTimerPill.tsx` 提供专注与短休计时。
@@ -50,6 +50,7 @@
 - **Wave 4**：`src/domain/quiz.ts` 提供四选一题目构造、挖空答案提取及优先选择同源或同标签干扰项的逻辑；`src/screens/Practice.tsx` 提供「主动回忆 / 四选一速测」模式切换、`1–4` 快捷键作答、实时正确率与错题回流重练（不同答案不足 4 项时自动回退为主动回忆），严格遵守 A13 答前盲测与 A36 只读隔离。`src/domain/dedup.ts`、`src/components/DedupCardsModal.tsx` 和 `src/screens/Cards.tsx` 实现重复卡片识别与清理；清理通过归档保留卡片历史记录，并允许调整每组保留项。卡片库与自由刷题页面也提供新手空状态引导。
 - **Wave 5**：`src/App.tsx` 与卡片/书架/引导页将 13 个页面与 6 个弹窗改为 `React.lazy` 按需加载并加入 `src/components/ChunkErrorBoundary.tsx` 离线断网恢复边界，主入口构建体积由 `464.15 kB`（gzip `140.71 kB`）降至 `186.95 kB`（gzip `61.13 kB`）；完成 Waves 1–4 对抗审计全部 9 项加固（挖空同词提示过滤与未闭合 `{{` 遮罩兜底、`text-cleaner.ts` 50 万字上限与线性扫描、学习包 500 卡上限与 O(N) 导入索引、命令面板在自由刷题与引导课屏蔽卡片防剧透、异步加载竞态/IME/弹窗热键保护、计时器墙上时钟校准与分享导出密钥脱敏）；新增学习里程碑（`src/domain/milestones.ts`、`InsightsCard`）、易混卡片并排对比练习（`src/domain/contrast.ts`、`src/components/ContrastModal.tsx`）与自由刷题免手「自动跟读」（严格遵守 A13/A36）。
 - **Wave 6**：新增实时制卡质量体检（`src/domain/card-linter.ts`、`src/components/CardLintHints.tsx`），在手写卡片与卡片编辑页即时提示未闭合挖空、提示漏答案、题干剧透、过长题干/答案、一题多问与无解释是非答；新增离线可打印 A4 复习单与考前默写卷（`src/domain/print-sheet.ts`、`src/components/PrintSheetModal.tsx`），接入卡片库、批量多选与错题本，默写卷严格遵循 A13 将参考答案放入独立分页附页并对所有字段做 HTML 转义与密钥脱敏；新增记忆留存率、近 7/30 天留存、评分分布与最佳学习时段统计（`src/domain/retention.ts`、`InsightsCard`）；同步修复 Wave 5 回归审计发现的 5 项边界问题（跨挖空同词提示过滤、自动跟读语音出错即停不误计掌握、关态范围同步、错误边界重试重建懒加载包装器，以及弹窗加载期 `Escape` 关闭与遮罩隔离）。
+- **Wave 7**：正式复习评级按钮集成精确 `fold-sm2e-1` 下次复习间隔预览（`previewScheduleGrades` / `formatIntervalLabel`，调用真实 `applyGrade` 纯计算，仅在答后评级区展示）；复习页新增持久化「专注模式 / 退出专注」（`localStorage` 键 `fold.reviewZenMode`，通过 `data-review-zen="1"` 隐藏顶部导航栏并在退出/卸载时自动清理）；自由刷题新增浏览器本地自定义突击预设（`src/domain/cram-presets.ts`，`fold.cramPresets.v1`，最多保存 12 套范围/模式/乱序组合，严格遵守 A13/A36）；卡片库新增懒加载「卡片体检」整库审计弹窗（`src/components/DeckHealthModal.tsx`，chunk `3.95 kB`，每批 10 张扫描最近更新最多 200 张未归档卡片并支持一键跳转原卡修改，只读不改排期）；同步修复 Wave 6 回归审计全部 3 项问题（留存时段按配置 IANA 时区 `state.study.timezone` 统计、过滤非法评分值、`PrintSheetModal` 卸载清理 Blob URL 与定时器）。
 
 ## 离线、模型与数据
 
@@ -77,11 +78,11 @@ npm run preview
 
 | 检查 | 命令与范围 |
 | --- | --- |
-| 单元测试 | `npm test` → `vitest run`：27 个测试文件、287 项测试（Wave 6 落地后的基线） |
+| 单元测试 | `npm test` → `vitest run`：28 个测试文件、305 项测试（Wave 7 落地后的基线） |
 | 类型检查 | `npm run typecheck` → `tsc --noEmit --pretty false`；启用 `strict`、`noUnusedLocals`、`noUnusedParameters` |
 | 生产构建 | `npm run build` → `tsc --noEmit && vite build` |
 | 端到端测试 | `npm run test:e2e` → `playwright test`：当前完整 Tier 1–5 基线为 146 项（Tier 1–4 为 140 项，Tier 5 为 6 项），对应 Phase C 提交 `7eccc26` |
 
 E2E 前先运行 `npm run build`。`playwright.config.ts` 在 `http://127.0.0.1:4173` 启动生产 `vite preview` 服务，读取 `dist/`；默认使用已安装的 Chrome，可通过 `PW_CHANNEL` 指定浏览器通道。
 
-Wave 1–6 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。Tier 1–5 的 146 项是 Phase C（提交 `7eccc26`）记录的最新完整验证基线，不代表 Wave 1–6 已完成全量 E2E 回归。
+Wave 1–7 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。Tier 1–5 的 146 项是 Phase C（提交 `7eccc26`）记录的最新完整验证基线，不代表 Wave 1–7 已完成全量 E2E 回归。

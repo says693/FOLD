@@ -2,6 +2,7 @@ import {
   DomainError,
   type ConceptRecord,
   type QueueStats,
+  type IntervalPreviews,
   type ReviewGrade,
   type ScheduleStateName,
   type SchedulerId,
@@ -30,6 +31,20 @@ export interface ScheduleOutcome {
   lapses: number;
   state: ScheduleStateName;
   dueOn: string;
+}
+
+export type { IntervalPreview, IntervalPreviews } from './types';
+
+export function formatIntervalLabel(intervalDays: number, state: ScheduleStateName): string {
+  if (intervalDays <= 0) return '今天';
+  if (intervalDays === 1) return state === 'relearning' ? '明天重学' : '1 天后';
+  if (intervalDays < 30) return `${intervalDays} 天后`;
+  if (intervalDays < 365) {
+    const months = Math.round((intervalDays / 30) * 10) / 10;
+    return `${months} 个月后`;
+  }
+  const years = Math.round((intervalDays / 365) * 10) / 10;
+  return `${years} 年后`;
 }
 
 export function clampDailyNew(value: number): number {
@@ -199,6 +214,22 @@ export function applyGrade(
     state,
     dueOn: addDaysIso(todayIso, interval),
   };
+}
+
+export function previewScheduleGrades(
+  current: ScheduleState,
+  localDate: string,
+): IntervalPreviews {
+  return [0, 1, 2, 3].reduce((previews, grade) => {
+    const outcome = applyGrade(current, grade, localDate);
+    previews[grade as ReviewGrade] = {
+      intervalDays: outcome.intervalDays,
+      dueOn: outcome.dueOn,
+      state: outcome.state,
+      label: formatIntervalLabel(outcome.intervalDays, outcome.state),
+    };
+    return previews;
+  }, {} as IntervalPreviews);
 }
 
 export function isValidGrade(grade: number): grade is ReviewGrade {

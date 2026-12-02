@@ -25,6 +25,7 @@ export function computeLearningInsights(
   localDate: string,
   reviews: ReviewRecord[] = [],
   attempts: AttemptRecord[] = [],
+  timezone?: string,
 ): LearningInsights {
   const nonArchivedCards = cards.filter((card) => card.archivedAt === null && card.status !== 'archived');
   const activeCards = nonArchivedCards.filter((card) => card.status === 'active');
@@ -97,7 +98,7 @@ export function computeLearningInsights(
     const level = count === 0 ? 0 : count <= 2 ? 1 : count <= 5 ? 2 : count <= 9 ? 3 : 4;
     return { date, count, level };
   });
-  const retention = computeRetentionAnalytics(reviews);
+  const retention = computeRetentionAnalytics(reviews, undefined, timezone);
 
   return {
     localDate,

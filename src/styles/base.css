@@ -294,6 +294,10 @@ ol {
 
 /* ── 顶栏与主导航 ─────────────────────────────────────── */
 
+html[data-review-zen="1"] .app-header {
+  display: none;
+}
+
 .app-header {
   position: relative;
   flex: 0 0 auto;

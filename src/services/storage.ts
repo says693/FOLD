@@ -32,6 +32,7 @@ import {
   isValidGrade,
   isValidTimezone,
   nextDueLabel,
+  previewScheduleGrades,
   resolveTimezone,
   selectNextCandidate,
   type ScheduleState,
@@ -1408,6 +1409,20 @@ export class FoldRepository {
     };
   }
 
+  private buildIntervalPreviews(concept: ConceptRecord, today: string) {
+    return previewScheduleGrades(
+      {
+        ease: concept.ease,
+        intervalDays: concept.intervalDays,
+        reps: concept.reps,
+        lapses: concept.lapses,
+        state: concept.state,
+        dueOn: concept.dueOn,
+      },
+      today,
+    );
+  }
+
   private buildCardSummary(
     state: FoldDatabaseState,
     card: CardRecord,
@@ -1731,6 +1746,7 @@ export class FoldRepository {
     return this.readOnly((state) =>
       computeLearningInsights(
         state.concepts, state.cards, state.sources, this.todayKey(state), state.reviews, state.attempts,
+        state.study.timezone,
       ),
     );
   }
@@ -2935,6 +2951,7 @@ export class FoldRepository {
             dueOn: concept.dueOn,
             attempt: this.projectAttemptView(state, att),
             stats,
+            intervalPreviews: this.buildIntervalPreviews(concept, today),
           };
           return {
             task,
@@ -3039,6 +3056,7 @@ export class FoldRepository {
           dueOn: selected.concept.dueOn,
           attempt: this.projectAttemptView(state, attempt),
           stats: nextStats,
+          intervalPreviews: this.buildIntervalPreviews(selected.concept, today),
         },
         blocked: this.computeBlockedConcepts(state, today),
         stats: nextStats,
@@ -3211,6 +3229,7 @@ export class FoldRepository {
         dueOn: concept.dueOn,
         attempt: this.projectAttemptView(state, attempt),
         stats: this.computeQueueStateForDay(state, today).stats,
+        intervalPreviews: this.buildIntervalPreviews(concept, today),
       };
     });
   }

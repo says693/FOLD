@@ -56,6 +56,13 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
   const requestCloudConsent = useApp((state) => state.requestCloudConsent);
 
   const [task, setTask] = useState<Task | null>(null);
+  const [zenMode, setZenMode] = useState(() => {
+    try {
+      return localStorage.getItem('fold.reviewZenMode') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [emptyOutcome, setEmptyOutcome] = useState<TaskOutcome | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +86,22 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
   const busy = pendingAction !== null;
   const status = attempt?.status;
   const dockActive = status === 'feedback' || status === 'awaiting_self';
+
+  useEffect(() => {
+    if (zenMode && task) document.documentElement.dataset.reviewZen = '1';
+    else delete document.documentElement.dataset.reviewZen;
+    return () => { delete document.documentElement.dataset.reviewZen; };
+  }, [zenMode, task]);
+
+  function toggleZen() {
+    const next = !zenMode;
+    setZenMode(next);
+    try {
+      localStorage.setItem('fold.reviewZenMode', next ? '1' : '0');
+    } catch {
+      // Keep the preference for this session if local storage is unavailable.
+    }
+  }
 
   const flushDraft = useCallback(() => {
     const pending = draftRef.current;
@@ -317,7 +340,7 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
 
   return (
     <div className="review-screen">
-      <ReviewHeader task={task} onLeave={goBack} />
+      <ReviewHeader task={task} onLeave={goBack} zenMode={zenMode} onToggleZen={toggleZen} />
       <div className="review-body">
         <div className="review-inner">
           <QuestionPaper attempt={attempt} isSelf={isSelf} revealed={!awaiting} />
@@ -370,6 +393,7 @@ function ReviewSession({ attemptId }: { attemptId: string | null }) {
           status={status}
           grade={grade}
           suggestedGrade={attempt.suggestedGrade}
+          intervalPreviews={task.intervalPreviews}
           busy={busy}
           actionError={actionError}
           modalOpen={modal !== null}

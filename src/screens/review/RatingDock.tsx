@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Check, Flag, ListChecks } from 'lucide-react';
 import { Spinner } from '@/components/ui';
-import type { ReviewGrade } from '@/domain/types';
+import type { IntervalPreviews, ReviewGrade } from '@/domain/types';
 import { gradeHint, gradeLabel } from '@/lib/format';
 
 const GRADES = [0, 1, 2, 3] as const;
@@ -10,6 +10,7 @@ interface RatingDockProps {
   status: 'feedback' | 'awaiting_self';
   grade: ReviewGrade | null;
   suggestedGrade: ReviewGrade | null;
+  intervalPreviews?: IntervalPreviews;
   busy: boolean;
   actionError: string | null;
   modalOpen: boolean;
@@ -22,6 +23,7 @@ export function RatingDock({
   status,
   grade,
   suggestedGrade,
+  intervalPreviews,
   busy,
   actionError,
   modalOpen,
@@ -78,6 +80,9 @@ export function RatingDock({
             >
               <span className="grade-title">{value} · {gradeLabel(value)}</span>
               <span className="grade-desc">{gradeHint(value)}</span>
+              {intervalPreviews?.[value] ? (
+                <span className="grade-interval">{intervalPreviews[value].label}</span>
+              ) : null}
             </button>
           ))}
         </div>

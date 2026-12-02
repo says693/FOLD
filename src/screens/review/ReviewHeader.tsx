@@ -1,7 +1,11 @@
 import { ArrowLeft, X } from 'lucide-react';
 import type { QueueStats, ReviewResult, Task } from '@/domain/types';
 
-type ReviewHeaderProps = { onLeave: () => void } & (
+type ReviewHeaderProps = {
+  onLeave: () => void;
+  zenMode?: boolean;
+  onToggleZen?: () => void;
+} & (
   | { task: Task; result?: never }
   | { task?: never; result?: ReviewResult }
 );
@@ -13,7 +17,7 @@ function reviewProgress(stats: QueueStats) {
   return Math.min(100, Math.round((stats.completedToday / Math.max(1, stats.completedToday + remaining)) * 100));
 }
 
-export function ReviewHeader({ task, result, onLeave }: ReviewHeaderProps) {
+export function ReviewHeader({ task, result, onLeave, zenMode, onToggleZen }: ReviewHeaderProps) {
   return (
     <div className="review-top">
       <button type="button" className="icon-btn" aria-label={task ? '离开复习' : '关闭'} onClick={onLeave}>
@@ -25,6 +29,16 @@ export function ReviewHeader({ task, result, onLeave }: ReviewHeaderProps) {
           <>
             <span className="chip chip-plain">{task.kind === 'new' ? '新卡' : '到期复习'}</span>
             <span>{task.attempt.isDemo ? '演示' : '本地记录'}</span>
+            {onToggleZen ? (
+              <button
+                type="button"
+                className={`btn btn-sm ${zenMode ? 'btn-primary' : 'btn-ghost'} review-zen-btn`}
+                aria-pressed={Boolean(zenMode)}
+                onClick={onToggleZen}
+              >
+                {zenMode ? '退出专注' : '专注模式'}
+              </button>
+            ) : null}
           </>
         ) : result ? (
           <span className="chip chip-jade">{result.mode === 'ai' ? 'AI 参考 · 你确认' : '自评'}</span>

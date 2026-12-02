@@ -8,11 +8,13 @@ import {
   applyGrade,
   computeQueueStats,
   defaultScheduleState,
+  formatIntervalLabel,
   getLocalDateKey,
   isDueReviewConcept,
   isNewConcept,
   isValidTimezone,
   nextDueLabel,
+  previewScheduleGrades,
   selectNextCandidate,
   type QueueCandidate,
 } from './scheduler';
@@ -116,6 +118,44 @@ describe('fold-sm2e-1 scheduler math', () => {
     expect(() => applyGrade(defaultScheduleState(), -1, '2026-11-15')).toThrow();
     expect(() => applyGrade(defaultScheduleState(), 4, '2026-11-15')).toThrow();
     expect(() => applyGrade(defaultScheduleState(), 1.5, '2026-11-15')).toThrow();
+  });
+});
+
+describe('SM-2e interval previews', () => {
+  it.each([
+    ['new', defaultScheduleState()],
+    [
+      'review',
+      { ease: 2.45, intervalDays: 16, reps: 4, lapses: 0, state: 'review' as const, dueOn: '2026-11-15' },
+    ],
+    [
+      'relearning',
+      { ease: 2.3, intervalDays: 1, reps: 0, lapses: 1, state: 'relearning' as const, dueOn: '2026-11-16' },
+    ],
+  ])('matches applyGrade for each grade from %s state without mutation', (_name, current) => {
+    const before = structuredClone(current);
+    const previews = previewScheduleGrades(current, '2026-11-15');
+
+    for (const grade of [0, 1, 2, 3] as const) {
+      const expected = applyGrade(current, grade, '2026-11-15');
+      expect(previews[grade]).toMatchObject({
+        intervalDays: expected.intervalDays,
+        dueOn: expected.dueOn,
+        state: expected.state,
+      });
+    }
+    expect(current).toEqual(before);
+  });
+
+  it('formats interval labels at day, month, and year boundaries', () => {
+    expect(formatIntervalLabel(0, 'review')).toBe('今天');
+    expect(formatIntervalLabel(1, 'review')).toBe('1 天后');
+    expect(formatIntervalLabel(1, 'relearning')).toBe('明天重学');
+    expect(formatIntervalLabel(14, 'review')).toBe('14 天后');
+    expect(formatIntervalLabel(45, 'review')).toBe('1.5 个月后');
+    expect(formatIntervalLabel(60, 'review')).toBe('2 个月后');
+    expect(formatIntervalLabel(365, 'review')).toBe('1 年后');
+    expect(formatIntervalLabel(548, 'review')).toBe('1.5 年后');
   });
 });
 

@@ -5337,3 +5337,300 @@ textarea.mistake-note-box,
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Wave 7: review intervals, practice presets, and read-only deck health. */
+.grade-interval,
+.review-zen-btn,
+.cram-presets-bar,
+.cram-preset-pill,
+.cram-preset-apply,
+.cram-preset-del,
+.cram-preset-save-row,
+.health-summary-bar,
+.health-kpi,
+.health-filter-row,
+.health-card-list,
+.health-card-row,
+.health-card-head,
+.health-card-question {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 12px;
+}
+
+.grade-interval {
+  display: block;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.review-zen-btn {
+  flex: 0 1 auto;
+  color: var(--text-2);
+  white-space: normal;
+}
+
+.review-zen-btn[aria-pressed='true'],
+.review-zen-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.cram-presets-bar,
+.cram-preset-save-row,
+.health-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.cram-preset-pill {
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 1 auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.cram-preset-apply,
+.cram-preset-del {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  line-height: 1.5;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.cram-preset-apply {
+  flex: 1 1 auto;
+  padding: 6px 10px;
+  border-radius: 999px 0 0 999px;
+  text-align: left;
+}
+
+.cram-preset-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border-left: 1px solid var(--line);
+  border-radius: 0 999px 999px 0;
+  color: var(--text-3);
+}
+
+.cram-preset-apply:hover {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.cram-preset-del:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.cram-preset-apply:focus-visible,
+.cram-preset-del:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
+
+.cram-preset-save-row .input {
+  flex: 1 1 180px;
+  width: 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+}
+
+.cram-preset-save-row .btn,
+.health-filter-row .btn,
+.health-card-head .btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.health-summary-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.health-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.health-kpi strong {
+  color: var(--text);
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.health-card-list,
+.health-card-row {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.health-card-row {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.health-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.health-card-head > strong {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+}
+
+.health-card-head .chip {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 11px;
+  white-space: normal;
+}
+
+.health-card-question {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  color: var(--text-2);
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 720px) {
+  .cram-presets-bar,
+  .cram-preset-save-row,
+  .health-filter-row {
+    gap: 6px;
+  }
+
+  .health-summary-bar {
+    gap: 7px;
+  }
+
+  .health-kpi {
+    padding: 10px;
+    font-size: 11px;
+  }
+
+  .health-card-row {
+    gap: 10px;
+    padding: 11px;
+  }
+
+  .health-card-head > strong {
+    flex-basis: 100%;
+  }
+
+  .health-card-head .btn {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 360px) {
+  .health-summary-bar {
+    gap: 5px;
+  }
+
+  .health-kpi {
+    padding: 7px;
+  }
+
+  .health-kpi strong {
+    font-size: 19px;
+  }
+
+  .health-filter-row .btn {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+
+  .cram-preset-save-row .input {
+    flex-basis: 100%;
+    width: 100%;
+  }
+
+  .cram-preset-save-row .btn {
+    width: 100%;
+  }
+
+  .health-card-row {
+    padding: 9px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .health-summary-bar,
+  .health-card-list {
+    gap: 14px;
+  }
+
+  .health-kpi,
+  .health-card-row {
+    padding: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grade-interval,
+  .review-zen-btn,
+  .cram-presets-bar,
+  .cram-preset-pill,
+  .cram-preset-apply,
+  .cram-preset-del,
+  .cram-preset-save-row,
+  .health-summary-bar,
+  .health-kpi,
+  .health-filter-row,
+  .health-card-list,
+  .health-card-row,
+  .health-card-head,
+  .health-card-question {
+    scroll-behavior: auto;
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

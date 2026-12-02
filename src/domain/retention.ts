@@ -49,8 +49,17 @@ function percentage(retained: number, total: number): number | null {
 export function computeRetentionAnalytics(
   reviews: ReadonlyArray<Pick<ReviewRecord, 'grade' | 'reviewedAt'>>,
   now: Date = new Date(),
+  timeZone?: string,
 ): RetentionAnalytics {
   const nowMs = now.getTime();
+  let hourFormatter: Intl.DateTimeFormat | undefined;
+  if (timeZone) {
+    try {
+      hourFormatter = new Intl.DateTimeFormat('en-US', { timeZone, hour: '2-digit', hourCycle: 'h23' });
+    } catch {
+      // Invalid time zones use the device's local hour.
+    }
+  }
   const ratings: RatingBreakdown = { again: 0, hard: 0, good: 0, easy: 0, total: 0 };
   const timeSlots = SLOTS.map((slot) => ({ ...slot, count: 0, retentionPct: 0 }));
   const retainedBySlot = SLOTS.map(() => 0);
@@ -60,6 +69,7 @@ export function computeRetentionAnalytics(
   let recent30Retained = 0;
 
   for (const review of reviews) {
+    if (!Number.isInteger(review.grade) || review.grade < 0 || review.grade > 3) continue;
     const date = new Date(review.reviewedAt);
     const reviewedMs = date.getTime();
     if (!Number.isFinite(reviewedMs) || !Number.isFinite(nowMs) || reviewedMs > nowMs) continue;
@@ -75,7 +85,16 @@ export function computeRetentionAnalytics(
       recent30Count += 1;
       recent30Retained += retained;
     }
-    const index = slotIndex(date.getHours());
+    let hour = date.getHours();
+    if (hourFormatter) {
+      try {
+        const formattedHour = Number(hourFormatter.format(date));
+        hour = formattedHour === 24 ? 0 : formattedHour;
+      } catch {
+        // Keep the device's local hour when formatting is unavailable.
+      }
+    }
+    const index = slotIndex(hour);
     timeSlots[index].count += 1;
     retainedBySlot[index] += retained;
   }
