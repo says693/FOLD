@@ -179,7 +179,7 @@ export function serializeJsonSnapshot(
   const sourceRevisions = state.sourceRevisions.map((r) => ({ ...r }));
   const chunks = state.chunks.map((c) => ({ ...c }));
   const concepts = state.concepts.map((c) => ({ ...c }));
-  const cards = state.cards.map((c) => ({ ...c, tags: normalizeTags(c.tags) }));
+  const cards = state.cards.map((c) => ({ ...c, tags: normalizeTags(c.tags), mistakeNote: c.mistakeNote ?? null }));
   const cardRevisions = state.cardRevisions.map((r) => ({ ...r }));
   const sessions = state.sessions.map((s) => ({ ...s }));
   const messages = state.messages.map((m) => ({
@@ -462,6 +462,7 @@ export function validateAndParseJsonSnapshot(rawJson: string): FoldDatabaseState
       mode: mode === 'self' ? 'self' : 'ai',
       currentRevisionId: optStr(r, 'currentRevisionId', 'current_revision_id'),
       pausedReason: optStr(r, 'pausedReason', 'paused_reason'),
+      mistakeNote: optStr(r, 'mistakeNote', 'mistake_note'),
       guidedMeta: asObj(r.guidedMeta) ? (r.guidedMeta as unknown as CardRecord['guidedMeta']) : undefined,
       tags: normalizeTags(Array.isArray(r.tags) ? r.tags.filter((tag): tag is string => typeof tag === 'string') : []),
       createdAt: reqStr(r, 'createdAt', 'created_at'),

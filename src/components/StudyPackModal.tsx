@@ -78,7 +78,7 @@ export function StudyPackModal({ open, onClose, onImported }: StudyPackModalProp
 
       {tab === 'starter' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="pack-tabs" aria-label="学习包分类">
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} aria-label="学习包分类">
             {categories.map((item) => (
               <button key={item} type="button" className={`tag-chip${category === item ? ' active' : ''}`} onClick={() => setCategory(item)}>{item}</button>
             ))}

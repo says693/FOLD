@@ -1,7 +1,9 @@
 import { Sparkles } from 'lucide-react';
+import { SpeakButton } from '@/components/SpeakButton';
 import type { AttemptView } from '@/domain/types';
 
 export function SelfAssessPanel({ attempt, onOpenCard }: { attempt: AttemptView; onOpenCard: () => void }) {
+  if (attempt.status !== 'awaiting_self') return null;
   const forgot = attempt.firstAnswer === '【想不起来】';
 
   return (
@@ -18,6 +20,10 @@ export function SelfAssessPanel({ attempt, onOpenCard }: { attempt: AttemptView;
         <summary className="link" style={{ cursor: 'pointer', display: 'inline-block' }}>
           展开参考答案
         </summary>
+        <div className="self-answer-head">
+          <strong>参考答案</strong>
+          <SpeakButton key={attempt.id} text={attempt.revision.answer} label="朗读参考答案" />
+        </div>
         <div className="self-answer">{attempt.revision.answer}</div>
       </details>
       <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={onOpenCard}>

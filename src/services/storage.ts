@@ -17,6 +17,7 @@ import {
   type AnkiExportRow,
 } from '../domain/export';
 import { computeLearningInsights } from '../domain/insights';
+import { buildMistakeEntries } from '../domain/mistakes';
 import {
   SCHEDULER_ID,
   addDaysIso,
@@ -84,6 +85,7 @@ import {
   type LearningInsights,
   type MessageRecord,
   type MessageView,
+  type MistakeEntry,
   type ModelConfig,
   type ModelConfigInput,
   type ModelStatus,
@@ -502,7 +504,10 @@ export class FoldRepository {
     if (this.cached) return this.cached;
     const stored = await this.driver.read();
     if (stored) {
-      for (const card of stored.cards) card.tags = normalizeTags(card.tags);
+      for (const card of stored.cards) {
+        card.tags = normalizeTags(card.tags);
+        card.mistakeNote = card.mistakeNote ?? null;
+      }
       this.cached = stored;
       return stored;
     }
@@ -515,6 +520,7 @@ export class FoldRepository {
     const task = this.writeQueue.then(async () => {
       const current = cloneState(await this.loadState());
       const result = await fn(current);
+      for (const card of current.cards) card.mistakeNote = card.mistakeNote ?? null;
       await this.driver.write(current);
       this.cached = current;
       return result;
@@ -1436,6 +1442,7 @@ export class FoldRepository {
       reps: concept?.reps ?? 0,
       lapses: concept?.lapses ?? 0,
       tags: normalizeTags(card.tags),
+      mistakeNote: card.mistakeNote ?? null,
     };
   }
 
@@ -1458,6 +1465,7 @@ export class FoldRepository {
       revisions,
       evidence: evidenceChunk ? this.buildChunkView(state, evidenceChunk) : null,
       tags: normalizeTags(card.tags),
+      mistakeNote: card.mistakeNote ?? null,
     };
   }
 
@@ -1707,8 +1715,24 @@ export class FoldRepository {
 
   async getLearningInsights(): Promise<LearningInsights> {
     return this.readOnly((state) =>
-      computeLearningInsights(state.concepts, state.cards, state.sources, this.todayKey(state)),
+      computeLearningInsights(
+        state.concepts, state.cards, state.sources, this.todayKey(state), state.reviews, state.attempts,
+      ),
     );
+  }
+
+  async listMistakes(filter?: {
+    tag?: string | null;
+    reason?: 'all' | 'lapses' | 'wrong';
+  }): Promise<MistakeEntry[]> {
+    return this.readOnly((state) => buildMistakeEntries({
+      cards: state.cards,
+      revisions: state.cardRevisions,
+      concepts: state.concepts,
+      sources: state.sources,
+      attempts: state.attempts,
+      filter,
+    }));
   }
 
   async listPracticeCards(scope: PracticeScope = { kind: 'all' }): Promise<PracticeCardItem[]> {
@@ -2043,6 +2067,16 @@ export class FoldRepository {
       const card = state.cards.find((item) => item.id === cardId);
       if (!card) throw new DomainError('card_not_found', '找不到这张卡片。');
       card.tags = normalizeTags(tags);
+      card.updatedAt = this.nowIso();
+      return this.buildCardDetail(state, card);
+    });
+  }
+
+  async updateCardMistakeNote(cardId: string, note: string | null): Promise<CardDetail> {
+    return this.mutate((state) => {
+      const card = state.cards.find((item) => item.id === cardId);
+      if (!card) throw new DomainError('card_not_found', '找不到这张卡片。');
+      card.mistakeNote = note;
       card.updatedAt = this.nowIso();
       return this.buildCardDetail(state, card);
     });

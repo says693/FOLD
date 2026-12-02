@@ -8,6 +8,7 @@ import { ToastStack } from '@/components/ToastStack';
 import { CardDetailScreen } from '@/screens/CardDetail';
 import { CardsScreen } from '@/screens/Cards';
 import { LibraryScreen } from '@/screens/Library';
+import { MistakesScreen } from '@/screens/Mistakes';
 import { OnboardingScreen } from '@/screens/Onboarding';
 import { PanoramaScreen } from '@/screens/Panorama';
 import { PracticeScreen } from '@/screens/Practice';
@@ -142,6 +143,8 @@ export default function App() {
         return <ReviewScreen attemptId={view.attemptId ?? null} />;
       case 'practice':
         return <PracticeScreen scope={view.scope} />;
+      case 'mistakes':
+        return <MistakesScreen />;
       case 'cards':
         return <CardsScreen initialStatus={view.status} />;
       case 'card':

@@ -28,6 +28,7 @@ function activeNavKey(view: View): NavKey | null {
       return 'library';
     case 'cards':
     case 'card':
+    case 'mistakes':
       return 'cards';
     case 'review':
     case 'practice':

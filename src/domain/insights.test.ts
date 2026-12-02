@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { computeLearningInsights } from './insights';
-import type { CardRecord, ConceptRecord, SourceRecord } from './types';
+import { addDaysIso } from './scheduler';
+import type { AttemptRecord, CardRecord, ConceptRecord, ReviewRecord, SourceRecord } from './types';
 
 function makeConcept(
   id: string,
@@ -121,5 +122,54 @@ describe('computeLearningInsights', () => {
     expect(insights.activeCardCount).toBe(0);
     expect(insights.mastery.total).toBe(1);
     expect(insights.practiceSources).toEqual([]);
+  });
+
+  it('returns exactly 84 calendar cells ending today with confirmed-review level boundaries', () => {
+    const localDate = '2026-12-03';
+    const firstDate = addDaysIso(localDate, -83);
+    const counts = [0, 1, 2, 3, 5, 6, 9, 10];
+    const reviews: ReviewRecord[] = counts.flatMap((count, offset) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `review-${offset}-${index}`, attemptId: `attempt-${offset}-${index}`,
+        conceptId: 'concept', cardId: 'card', revisionId: 'revision', grade: 2,
+        mode: 'self', scheduler: 'fold-sm2e-1', localDate: addDaysIso(firstDate, offset),
+        stateBefore: '{}', stateAfter: '{}', reviewedAt: `${localDate}T00:00:00Z`,
+      })));
+    reviews.push(
+      { ...reviews[0], id: 'outside-before', localDate: addDaysIso(firstDate, -1) },
+      { ...reviews[0], id: 'outside-after', localDate: addDaysIso(localDate, 1) },
+      { ...reviews[0], id: 'today', localDate },
+    );
+    const insights = computeLearningInsights([], [], [], localDate, reviews);
+    expect(insights.heatmap).toHaveLength(84);
+    expect(insights.heatmap[0]).toEqual({ date: firstDate, count: 0, level: 0 });
+    expect(insights.heatmap[83]).toEqual({ date: localDate, count: 1, level: 1 });
+    expect(insights.heatmap.slice(0, 8).map((cell) => cell.level)).toEqual([0, 1, 1, 2, 2, 3, 3, 4]);
+    expect(insights.heatmap.slice(0, 8).map((cell) => cell.count)).toEqual(counts);
+    expect(insights.heatmap.every((cell, index) => cell.date === addDaysIso(firstDate, index))).toBe(true);
+    expect(computeLearningInsights([], [], [], localDate).heatmap.every((cell) => cell.level === 0)).toBe(true);
+  });
+
+  it('counts mistakes from lapses or wrong/partial attempts without counting attempts as reviews', () => {
+    const makeAttempt = (id: string, verdict: AttemptRecord['verdict']): AttemptRecord => ({
+      id, assignmentId: null, conceptId: id, cardId: id, revisionId: `rev-${id}`,
+      localDate: '2026-12-03', firstAnswer: '', draft: '', hintUsed: false, hintText: null,
+      practiceAnswers: [], feedback: null, verdict, suggestedGrade: null, feedbackMode: 'self',
+      aiError: null, status: 'feedback', isDemo: false, startedAt: '2026-12-03T00:00:00Z',
+      answeredAt: null, feedbackAt: null, confirmedAt: null, latencyMs: null,
+    });
+    const concepts = [
+      makeConcept('lapsed', { lapses: 1 }), makeConcept('wrong'), makeConcept('partial'), makeConcept('archived'),
+    ];
+    const cards = [
+      makeCard('lapsed', 'lapsed', 'active'), makeCard('wrong', 'wrong', 'draft'),
+      makeCard('partial', 'partial', 'paused'), makeCard('archived', 'archived', 'archived'),
+    ];
+    const attempts = [makeAttempt('wrong', 'wrong'), makeAttempt('partial', 'partial'), makeAttempt('archived', 'wrong')];
+    const before = structuredClone({ concepts, cards, attempts });
+    const insights = computeLearningInsights(concepts, cards, [], '2026-12-03', [], attempts);
+    expect(insights.mistakeCount).toBe(3);
+    expect(insights.heatmap.every((cell) => cell.count === 0)).toBe(true);
+    expect({ concepts, cards, attempts }).toEqual(before);
   });
 });

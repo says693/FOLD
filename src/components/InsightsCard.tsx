@@ -4,15 +4,19 @@ export function InsightsCard({
   insights,
   onPractice,
   onOpenCards,
+  onOpenMistakes,
 }: {
   insights: LearningInsights;
   onPractice: (scope: PracticeScope) => void;
   onOpenCards: (status?: string) => void;
+  onOpenMistakes?: () => void;
 }) {
   if (
     insights.activeCardCount === 0 &&
     insights.draftCount === 0 &&
-    insights.pausedCount === 0
+    insights.pausedCount === 0 &&
+    insights.heatmap.length === 0 &&
+    insights.mistakeCount === 0
   ) {
     return null;
   }
@@ -90,6 +94,25 @@ export function InsightsCard({
         })}
       </div>
 
+      {insights.heatmap.length > 0 ? (
+        <div className="heatmap-section" aria-label="过去 84 天复习热力图">
+          <div className="eyebrow">过去 84 天</div>
+          <div className="heatmap-grid">
+            {insights.heatmap.map((cell) => {
+              const label = `${cell.date} · ${cell.count} 次复习`;
+              return (
+                <span
+                  key={cell.date}
+                  className={`heatmap-cell heatmap-l${cell.level}`}
+                  title={label}
+                  aria-label={label}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
       <div className="insights-actions">
         <button
           type="button"
@@ -115,6 +138,11 @@ export function InsightsCard({
             onClick={() => onOpenCards('draft')}
           >
             处理 {insights.draftCount} 张草稿
+          </button>
+        ) : null}
+        {insights.mistakeCount > 0 && onOpenMistakes ? (
+          <button type="button" className="btn btn-ghost" onClick={onOpenMistakes}>
+            错题本 ({insights.mistakeCount})
           </button>
         ) : null}
       </div>

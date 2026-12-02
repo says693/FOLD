@@ -133,6 +133,7 @@ export interface CardRecord {
   pausedReason: string | null;
   guidedMeta?: GuidedCardMeta;
   tags?: string[];
+  mistakeNote?: string | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -555,6 +556,7 @@ export interface CardSummary {
   reps: number;
   lapses: number;
   tags?: string[];
+  mistakeNote?: string | null;
 }
 
 export interface CardDetail {
@@ -563,6 +565,7 @@ export interface CardDetail {
   revisions: CardRevisionRecord[];
   evidence: ChunkView | null;
   tags?: string[];
+  mistakeNote?: string | null;
 }
 
 export interface AttemptView {
@@ -1018,6 +1021,51 @@ export interface LearningInsights {
   mastery: { fresh: number; consolidating: number; mastered: number; weak: number; total: number };
   next7: Array<{ date: string; label: string; count: number }>;
   practiceSources: Array<{ id: string; title: string; count: number }>;
+  heatmap: HeatmapCell[];
+  mistakeCount: number;
+}
+
+export interface HeatmapCell {
+  date: string;
+  count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface MistakeEntry {
+  cardId: string;
+  conceptId: string;
+  conceptName: string;
+  question: string;
+  answer: string;
+  evidenceExcerpt: string;
+  sourceTitle: string | null;
+  tags: string[];
+  lapses: number;
+  state: ScheduleStateName;
+  wrongCount: number;
+  partialCount: number;
+  latestObservedErrors: string[];
+  mistakeNote: string | null;
+  lastAttemptAt: string | null;
+}
+
+export interface ExamGoal {
+  title: string;
+  targetDate: string;
+  updatedAt: string;
+}
+
+export interface ExamPacing {
+  daysLeft: number;
+  isPast: boolean;
+  totalPending: number;
+  activeCards: number;
+  draftCount: number;
+  dueOrOverdueCount: number;
+  recommendedDailyNew: number;
+  recommendedDailyReview: number;
+  statusLabel: string;
+  feasibility: 'comfortable' | 'steady' | 'intense' | 'overdue';
 }
 
 export type View =
@@ -1037,4 +1085,5 @@ export type View =
   | { name: 'card'; cardId: string }
   | { name: 'review'; attemptId?: string | null }
   | { name: 'practice'; scope?: PracticeScope }
+  | { name: 'mistakes' }
   | { name: 'settings'; section?: string };

@@ -13,12 +13,14 @@ import {
 
 import { ImportModal } from '@/components/ImportModal';
 import { Modal } from '@/components/Modal';
+import { SpeakButton } from '@/components/SpeakButton';
 import { ErrorState, Field, Loading, Spinner } from '@/components/ui';
 import { contentHashShort, sourceKicker, splitSourceBlocks } from '@/domain/source';
 import type { SourceAnnotation, SourceDetail } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { formatDateCN, relativeTime, sourceKindLabel, trustLabel } from '@/lib/format';
 import { highlightOffsets, readSelection, type SelectionInfo } from '@/lib/selection';
+import { stopSpeaking } from '@/lib/speech';
 import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
 
@@ -61,6 +63,8 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
   useEffect(() => {
     setActiveRevisionId(revisionId);
   }, [revisionId, sourceId]);
+
+  useEffect(() => () => stopSpeaking(), [sourceId, activeRevisionId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -302,6 +306,12 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
           </div>
         </div>
         <div className="reader-toolbar-actions">
+          <span className="reader-speech-action" onMouseDown={(event) => event.preventDefault()}>
+            <SpeakButton
+              text={selection?.exact || detail.revision.content.slice(0, 1200)}
+              label={selection?.exact ? '朗读选中文本' : '朗读正文'}
+            />
+          </span>
           <button
             type="button"
             className={`btn btn-sm btn-ghost reader-margin-toggle${marginDrawerOpen ? ' active' : ''}`}

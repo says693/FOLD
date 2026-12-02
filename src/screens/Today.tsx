@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -13,6 +13,8 @@ import {
 
 import type { BlockedConcept, LearningInsights, QueuePreview } from '@/domain/types';
 import { BeginnerGuideCard } from '@/components/BeginnerGuideCard';
+import { ExamGoalCard } from '@/components/ExamGoalCard';
+import { FocusTimerPill } from '@/components/FocusTimerPill';
 import { InsightsCard } from '@/components/InsightsCard';
 import {
   formatTodayCN,
@@ -63,31 +65,29 @@ export function TodayScreen() {
   const model = useApp((state) => state.model);
   const settings = useApp((state) => state.settings);
   const navigate = useApp((state) => state.navigate);
-  const refreshOverview = useApp((state) => state.refreshOverview);
-  const refreshLibrary = useApp((state) => state.refreshLibrary);
+  const refreshAll = useApp((state) => state.refreshAll);
   const [preview, setPreview] = useState<QueuePreview | null>(null);
   const [insights, setInsights] = useState<LearningInsights | null>(null);
+  const loadRevision = useRef(0);
+
+  const load = useCallback(async () => {
+    const revision = ++loadRevision.current;
+    await refreshAll();
+    const [previewResult, insightsResult] = await Promise.allSettled([
+      appService.queuePreview(),
+      appService.learningInsights(),
+    ]);
+    if (revision !== loadRevision.current) return;
+    if (previewResult.status === 'fulfilled') setPreview(previewResult.value);
+    if (insightsResult.status === 'fulfilled') setInsights(insightsResult.value);
+  }, [refreshAll]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    async function load() {
-      void refreshOverview();
-      void refreshLibrary();
-      const [previewResult, insightsResult] = await Promise.allSettled([
-        appService.queuePreview(),
-        appService.learningInsights(),
-      ]);
-      if (cancelled) return;
-      if (previewResult.status === 'fulfilled') setPreview(previewResult.value);
-      if (insightsResult.status === 'fulfilled') setInsights(insightsResult.value);
-    }
-
     void load();
     return () => {
-      cancelled = true;
+      loadRevision.current += 1;
     };
-  }, [refreshOverview, refreshLibrary]);
+  }, [load]);
 
   const due = overview?.dueCount ?? 0;
   const fresh = overview?.newAvailable ?? 0;
@@ -214,6 +214,7 @@ export function TodayScreen() {
                 >
                   浏览书架
                 </button>
+                <FocusTimerPill />
               </div>
             </div>
             <div className="hero-side">
@@ -435,6 +436,15 @@ export function TodayScreen() {
               insights={insights}
               onPractice={(scope) => navigate({ name: 'practice', scope })}
               onOpenCards={(status) => navigate({ name: 'cards', status })}
+              onOpenMistakes={() => navigate({ name: 'mistakes' })}
+            />
+          ) : null}
+          {insights ? (
+            <ExamGoalCard
+              insights={insights}
+              studySettings={settings ? { dailyNew: settings.dailyNew, dailyReview: settings.dailyReview } : null}
+              localDate={insights.localDate}
+              onAppliedSettings={load}
             />
           ) : null}
           <BeginnerGuideCard

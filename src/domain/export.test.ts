@@ -9,7 +9,7 @@ import {
 import { createEmptyState } from '../services/storage';
 
 describe('fold-export/1 JSON snapshot & secret scrubbing', () => {
-  it('round-trips normalized card tags and upgrades snapshots without tags to an empty array', () => {
+  it('round-trips card tags and mistake notes and normalizes legacy missing metadata', () => {
     const state = createEmptyState('Asia/Shanghai');
     state.concepts.push({
       id: 'con_tags', sourceId: null, chunkId: null, name: '标签测试', origin: 'user_selected',
@@ -20,16 +20,25 @@ describe('fold-export/1 JSON snapshot & secret scrubbing', () => {
       id: 'card_tags', conceptId: 'con_tags', sessionId: null, kind: 'recall', status: 'draft', mode: 'self',
       currentRevisionId: null, pausedReason: null, createdAt: '2026-11-15T00:00:00Z',
       updatedAt: '2026-11-15T00:00:00Z', archivedAt: null, tags: [' #网络 ', '网络', '考点'],
+      mistakeNote: '不要混淆 TCP 与 UDP。\n先检查适用条件。',
     });
     const snapshot = serializeJsonSnapshot(state);
     expect(snapshot.data.cards[0].tags).toEqual(['网络', '考点']);
+    expect(snapshot.data.cards[0].mistakeNote).toBe(state.cards[0].mistakeNote);
     const parsed = validateAndParseJsonSnapshot(JSON.stringify(snapshot));
     expect(parsed.cards[0].tags).toEqual(['网络', '考点']);
+    expect(parsed.cards[0].mistakeNote).toBe(state.cards[0].mistakeNote);
 
     const legacy = JSON.parse(JSON.stringify(snapshot)) as { data: { cards: Array<Record<string, unknown>> } };
     delete legacy.data.cards[0].tags;
+    delete legacy.data.cards[0].mistakeNote;
     const upgraded = validateAndParseJsonSnapshot(JSON.stringify(legacy));
     expect(upgraded.cards[0].tags).toEqual([]);
+    expect(upgraded.cards[0].mistakeNote).toBeNull();
+    delete state.cards[0].mistakeNote;
+    expect(serializeJsonSnapshot(state).data.cards[0].mistakeNote).toBeNull();
+    legacy.data.cards[0].mistake_note = '旧版笔记';
+    expect(validateAndParseJsonSnapshot(JSON.stringify(legacy)).cards[0].mistakeNote).toBe('旧版笔记');
   });
 
   it('strips API keys, tokens, and secrets from snapshot exports', () => {
@@ -212,6 +221,7 @@ describe('fold-export/1 JSON snapshot & secret scrubbing', () => {
     expect(parsed.sources[0].title).toBe('青石镇档案室');
     expect(parsed.study.theme).toBe('ink');
     expect(parsed.concepts[0].dueOn).toBe('2026-11-16');
+    expect(parsed.cards[0].mistakeNote).toBeNull();
   });
 
   it('rejects malformed JSON, unsupported versions, and dangling references cleanly', () => {

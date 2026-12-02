@@ -275,6 +275,7 @@ export function CardsScreen({ initialStatus }: { initialStatus?: string }) {
               批量导入卡片
             </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setStudyPackOpen(true)}>学习包</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => navigate({ name: 'mistakes' })}>错题本</button>
             <button type="button" className={`btn btn-sm ${bulkMode ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setBulkMode((current) => !current); if (bulkMode) setSelectedIds([]); }}>批量管理</button>
             {draftIds.length > 0 ? (
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => void acceptDrafts()}>

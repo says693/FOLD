@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Layers } from 'lucide-react';
 
 import { ClozeText } from '@/components/ClozeText';
+import { FocusTimerPill } from '@/components/FocusTimerPill';
+import { SpeakButton } from '@/components/SpeakButton';
 import { EmptyState, Loading } from '@/components/ui';
 import { hasCloze } from '@/domain/cloze';
 import type { LearningInsights, PracticeCardItem, PracticeScope, TagCount } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
+import { stopSpeaking } from '@/lib/speech';
 import { appService } from '@/services/app-service';
 import { useApp } from '@/store';
 
@@ -64,6 +67,8 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
   const finished = !loading && !error && cards.length > 0 && index >= cards.length;
   const practicedCount = mastered + requeued;
 
+  useEffect(() => () => stopSpeaking(), [currentCard?.cardId, index, currentScope]);
+
   const answerCurrent = useCallback(() => {
     if (!revealed) {
       setRevealed(true);
@@ -118,6 +123,7 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
           <h1>自由刷题</h1>
           <div>{cards.length > 0 && !finished ? `第 ${index + 1} / ${cards.length} 题` : finished ? `已完成 ${practicedCount} 题` : ''}</div>
         </div>
+        <FocusTimerPill compact />
         <span className="chip chip-plain">自由刷题 · 不修改 SM-2 排期与今日复习额度</span>
       </header>
 
@@ -166,6 +172,9 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
                 ? <ClozeText text={currentCard.question} revealed={revealed} />
                 : currentCard.question}
             </div>
+            <div className="practice-speech-row">
+              <SpeakButton text={currentCard.question} clozeMasked={!revealed} label="朗读题目" />
+            </div>
             {currentCard.tags?.length ? (
               <div className="detail-tags-row practice-tags">
                 {currentCard.tags.map((item) => <span key={item} className="tag-chip">{item}</span>)}
@@ -175,7 +184,10 @@ export function PracticeScreen({ scope }: { scope?: PracticeScope }) {
             {revealed ? (
               <>
                 <div className="practice-answer-box">
-                  <strong>参考答案</strong>
+                  <div className="practice-answer-head">
+                    <strong>参考答案</strong>
+                    <SpeakButton text={currentCard.answer} label="朗读答案" />
+                  </div>
                   <p>{currentCard.answer}</p>
                   {currentCard.evidenceExcerpt ? <blockquote>{currentCard.evidenceExcerpt}</blockquote> : null}
                 </div>

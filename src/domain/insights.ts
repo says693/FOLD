@@ -1,8 +1,12 @@
 import { addDaysIso } from './scheduler';
+import { buildMistakeEntries } from './mistakes';
 import type {
+  AttemptRecord,
   CardRecord,
   ConceptRecord,
+  HeatmapCell,
   LearningInsights,
+  ReviewRecord,
   SourceRecord,
 } from './types';
 
@@ -18,6 +22,8 @@ export function computeLearningInsights(
   cards: CardRecord[],
   sources: SourceRecord[],
   localDate: string,
+  reviews: ReviewRecord[] = [],
+  attempts: AttemptRecord[] = [],
 ): LearningInsights {
   const nonArchivedCards = cards.filter((card) => card.archivedAt === null && card.status !== 'archived');
   const activeCards = nonArchivedCards.filter((card) => card.status === 'active');
@@ -79,6 +85,17 @@ export function computeLearningInsights(
     .map(([id, count]) => ({ id, title: sourceById.get(id)?.title ?? '', count }))
     .sort((left, right) => left.title.localeCompare(right.title, 'zh-CN'));
 
+  const reviewsByDate = new Map<string, number>();
+  for (const review of reviews) {
+    reviewsByDate.set(review.localDate, (reviewsByDate.get(review.localDate) ?? 0) + 1);
+  }
+  const heatmap: HeatmapCell[] = Array.from({ length: 84 }, (_, index) => {
+    const date = addDaysIso(localDate, index - 83);
+    const count = reviewsByDate.get(date) ?? 0;
+    const level = count === 0 ? 0 : count <= 2 ? 1 : count <= 5 ? 2 : count <= 9 ? 3 : 4;
+    return { date, count, level };
+  });
+
   return {
     localDate,
     activeCardCount: activeCards.length,
@@ -91,5 +108,7 @@ export function computeLearningInsights(
     mastery,
     next7,
     practiceSources,
+    heatmap,
+    mistakeCount: buildMistakeEntries({ cards, revisions: [], concepts, sources, attempts }).length,
   };
 }

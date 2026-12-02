@@ -1,5 +1,6 @@
 import { Clock, CornerDownRight, Timer } from 'lucide-react';
 import { ClozeText } from '@/components/ClozeText';
+import { SpeakButton } from '@/components/SpeakButton';
 import { Spinner } from '@/components/ui';
 import { hasCloze } from '@/domain/cloze';
 import type { AttemptView } from '@/domain/types';
@@ -18,6 +19,7 @@ export function QuestionPaper({ attempt, isSelf, revealed = false }: {
         {attempt.card.sourceTitle ? <span className="chip">{attempt.card.sourceTitle}</span> : null}
         {isSelf ? <span className="chip chip-jade">自评 · 不调用模型</span> : null}
         {attempt.hintUsed ? <span className="chip chip-amber">用过提示</span> : null}
+        <SpeakButton key={attempt.id} text={attempt.card.question} clozeMasked={!revealed} label="朗读题目" />
       </div>
       <div className="question-text">
         {hasCloze(attempt.card.question)

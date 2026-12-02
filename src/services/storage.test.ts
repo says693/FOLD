@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { parseGradeResult } from '../domain/cards';
 import { findCatalogSources } from '../domain/study-catalog';
@@ -186,6 +186,99 @@ describe('card tags and bulk metadata operations', () => {
     delete (legacy.cards[0] as { tags?: string[] }).tags;
     const legacyRepo = new FoldRepository({ driver: createMemoryDriver(legacy), credentialStore: createMemoryCredentialStore() });
     expect((await legacyRepo.getCardDetail(cardId)).tags).toEqual([]);
+  });
+});
+
+describe('mistake notebook metadata and read-only history (A36)', () => {
+  it('lists mistakes and edits notes without changing revisions, schedules, assignments or completedToday', async () => {
+    const { repo, driver, setNow } = makeRepo('2026-12-03T08:00:00Z');
+    const created = await repo.batchCreateCards([
+      { conceptName: '错题概念', question: '条件是什么？', answer: '先登记。', tags: ['重点'] },
+    ], { autoAccept: true });
+    const cardId = created.cards[0].id;
+    expect(created.cards[0].mistakeNote).toBeNull();
+    expect((await repo.getCardDetail(cardId)).mistakeNote).toBeNull();
+    const task = (await repo.nextReviewTask()).task!;
+    await repo.submitAnswer(task.attempt.id, '【想不起来】');
+    await repo.confirmReview({ attemptId: task.attempt.id, grade: 0, idempotencyKey: task.attempt.id });
+    const before = (await driver.read())!;
+    const statsBefore = await repo.getQueueStats();
+    expect(statsBefore.completedToday).toBe(1);
+
+    const write = vi.spyOn(driver, 'write');
+    const entries = await repo.listMistakes({ tag: '#重点', reason: 'lapses' });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ cardId, lapses: 1, state: 'relearning', question: '条件是什么？', answer: '先登记。' });
+    expect(await repo.listMistakes({ reason: 'wrong' })).toEqual([]);
+    expect(await repo.listMistakes({ tag: '其他' })).toEqual([]);
+    expect(write).not.toHaveBeenCalled();
+    expect(await driver.read()).toEqual(before);
+
+    setNow('2026-12-03T09:00:00Z');
+    const detail = await repo.updateCardMistakeNote(cardId, '先读清条件，再回答。\n保留原文依据。');
+    expect(detail.mistakeNote).toBe('先读清条件，再回答。\n保留原文依据。');
+    expect(detail.summary.mistakeNote).toBe(detail.mistakeNote);
+    expect(detail.summary).toMatchObject({ status: 'active', pausedReason: null, updatedAt: '2026-12-03T09:00:00.000Z' });
+    const after = (await driver.read())!;
+    expect(after).toEqual({
+      ...before,
+      cards: before.cards.map((card) => ({ ...card, mistakeNote: detail.mistakeNote, updatedAt: detail.summary.updatedAt })),
+    });
+    expect(after.concepts).toEqual(before.concepts);
+    expect(after.cardRevisions).toEqual(before.cardRevisions);
+    expect(after.reviews).toEqual(before.reviews);
+    expect(after.attempts).toEqual(before.attempts);
+    expect(after.dailyAssignments).toEqual(before.dailyAssignments);
+    expect(await repo.getQueueStats()).toEqual(statsBefore);
+    const reloaded = new FoldRepository({ driver, credentialStore: createMemoryCredentialStore() });
+    expect((await reloaded.getCardDetail(cardId)).mistakeNote).toBe(detail.mistakeNote);
+    expect((await reloaded.listMistakes())[0].mistakeNote).toBe(detail.mistakeNote);
+    expect((await repo.updateCardMistakeNote(cardId, null)).summary.mistakeNote).toBeNull();
+    const snapshot = (await repo.exportJsonSnapshot()).snapshot;
+    expect(snapshot.data.cards[0].mistakeNote).toBeNull();
+    const tsv = (await repo.exportAnkiTsv()).content!;
+    expect(tsv.trim().split('\n').slice(2).every((line) => line.split('\t').length === 6)).toBe(true);
+  });
+
+  it('normalizes legacy missing notes to null on reads and persists null on the next save', async () => {
+    const { repo, driver } = makeRepo();
+    const created = await repo.batchCreateCards([{ conceptName: '旧数据', question: '如何兼容？', answer: '缺省为空。' }]);
+    const legacy = (await driver.read())!;
+    delete legacy.cards[0].mistakeNote;
+    await driver.write(legacy);
+    const reloaded = new FoldRepository({ driver, credentialStore: createMemoryCredentialStore() });
+    const cardId = created.cards[0].id;
+    expect((await reloaded.listCards())[0].mistakeNote).toBeNull();
+    expect((await reloaded.getCardDetail(cardId)).mistakeNote).toBeNull();
+    await reloaded.updateCardTags(cardId, ['兼容']);
+    expect((await driver.read())!.cards[0].mistakeNote).toBeNull();
+    const beforeMissing = await driver.read();
+    await expect(reloaded.updateCardMistakeNote('missing', '笔记')).rejects.toMatchObject({ code: 'card_not_found' });
+    expect(await driver.read()).toEqual(beforeMissing);
+  });
+
+  it('feeds attempts and only confirmed reviews into insights without changing the database', async () => {
+    const { repo, driver } = makeRepo('2026-12-03T08:00:00Z');
+    await repo.batchCreateCards([{ conceptName: '统计', question: '确认前计入热力图吗？', answer: '不计入。' }], { autoAccept: true });
+    const task = (await repo.nextReviewTask()).task!;
+    await repo.submitAnswer(task.attempt.id, '计入');
+    await repo.saveAiFeedback(task.attempt.id, {
+      verdict: 'partial', hits: [], observedErrors: ['混淆尝试与确认'], missingPoints: [],
+      hint: null, evidence: [], note: null, model: 'test',
+    });
+    const before = await driver.read();
+    const pending = await repo.getLearningInsights();
+    expect(pending.mistakeCount).toBe(1);
+    expect(pending.heatmap).toHaveLength(84);
+    expect(pending.heatmap[83]).toEqual({ date: '2026-12-03', count: 0, level: 0 });
+    expect((await repo.listMistakes({ reason: 'wrong' }))[0]).toMatchObject({
+      wrongCount: 0, partialCount: 1, latestObservedErrors: ['混淆尝试与确认'],
+    });
+    expect(await driver.read()).toEqual(before);
+    await repo.confirmReview({ attemptId: task.attempt.id, grade: 1, idempotencyKey: task.attempt.id });
+    const confirmed = await repo.getLearningInsights();
+    expect(confirmed.heatmap[83]).toEqual({ date: '2026-12-03', count: 1, level: 1 });
+    expect(confirmed.mistakeCount).toBe(1);
   });
 });
 

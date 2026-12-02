@@ -28,6 +28,7 @@ import {
   type LearningIntent,
   type LearningInsights,
   type MessageView,
+  type MistakeEntry,
   type ModelConfigInput,
   type ModelStatus,
   type Overview,
@@ -574,6 +575,17 @@ class FoldAppService {
 
   async learningInsights(): Promise<LearningInsights> {
     return this.repo.getLearningInsights();
+  }
+
+  async listMistakes(filter?: {
+    tag?: string | null;
+    reason?: 'all' | 'lapses' | 'wrong';
+  }): Promise<MistakeEntry[]> {
+    return this.repo.listMistakes(filter);
+  }
+
+  async updateCardMistakeNote(cardId: string, note: string | null): Promise<CardDetail> {
+    return this.repo.updateCardMistakeNote(cardId, note);
   }
 
   async listPracticeCards(scope?: PracticeScope): Promise<PracticeCardItem[]> {
