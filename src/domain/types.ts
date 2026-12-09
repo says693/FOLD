@@ -287,7 +287,8 @@ export interface IdempotencyRecord {
   key: string;
   command: string;
   payloadHash: string;
-  response: ReviewResult;
+  /** Stored without `overview`; it is rebuilt from current state when a key is replayed. */
+  response: Omit<ReviewResult, 'overview'> & { overview?: Overview };
   createdAt: string;
 }
 

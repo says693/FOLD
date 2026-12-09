@@ -126,6 +126,14 @@ export interface StorageDriver {
   clear(): Promise<void>;
 }
 
+const FREEZE_READ_STATE = typeof process !== 'undefined' && Boolean(process.env?.VITEST);
+
+function deepFreeze(value: unknown): void {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const child of Object.values(value)) deepFreeze(child);
+}
+
 function cloneState<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -233,7 +241,7 @@ export function createIndexedDbDriver(
         await new Promise<void>((resolve, reject) => {
           const tx = db.transaction(storeName, 'readwrite');
           const store = tx.objectStore(storeName);
-          store.put(cloneState(state), recordKey);
+          store.put(state, recordKey);
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
           tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
@@ -259,71 +267,107 @@ export function createIndexedDbDriver(
   };
 }
 
+/**
+ * Picks one backend on first use and sticks to it for the lifetime of the page.
+ *
+ * The previous behaviour silently switched backends after a single failed write
+ * (IndexedDB → localStorage → memory). That caused split-brain data loss: on the next
+ * page load IndexedDB was readable again and served the *older* snapshot, discarding
+ * everything written to the fallback in between. Now a failed write surfaces as an error
+ * (so the UI can tell the learner nothing was saved) and the backend never changes mid-session.
+ */
 export function createAutoDriver(options: { dbName?: string; localKey?: string } = {}): StorageDriver {
-  const memoryFallback = createMemoryDriver();
+  const memoryDriver = createMemoryDriver();
   const localDriver = createLocalStorageDriver(options.localKey);
   const idbDriver = createIndexedDbDriver(options.dbName);
-  let idbBroken = false;
+  let active: StorageDriver | null = null;
+  let initPromise: Promise<FoldDatabaseState | null> | null = null;
 
-  const hasIdb = () => !idbBroken && typeof globalThis.indexedDB !== 'undefined';
+  const hasIdb = () => typeof globalThis.indexedDB !== 'undefined';
   const hasLocal = () => {
     try {
-      return typeof globalThis.localStorage !== 'undefined';
+      return typeof globalThis.localStorage !== 'undefined' && globalThis.localStorage !== null;
     } catch {
       return false;
     }
   };
 
+  // Resolves the backend by actually reading from it, so an IndexedDB that cannot open
+  // (e.g. some private-browsing modes) falls back *before* any data is written.
+  const resolveInitial = async (): Promise<FoldDatabaseState | null> => {
+    if (hasIdb()) {
+      try {
+        const initial = await idbDriver.read();
+        if (initial) {
+          active = idbDriver;
+          return initial;
+        }
+        // Migrate a snapshot left in localStorage by an older fallback, if IndexedDB is empty.
+        const legacy = hasLocal() ? await localDriver.read() : null;
+        if (legacy) {
+          await idbDriver.write(legacy);
+          active = idbDriver;
+          await localDriver.clear();
+          return legacy;
+        }
+        active = idbDriver;
+        return null;
+      } catch {
+        // IndexedDB present but unusable: fall through.
+      }
+    }
+    if (hasLocal()) {
+      active = localDriver;
+      return localDriver.read();
+    }
+    active = memoryDriver;
+    return memoryDriver.read();
+  };
+
   return {
     get kind(): 'indexeddb' | 'localstorage' | 'memory' {
+      if (active) return active.kind;
       return hasIdb() ? 'indexeddb' : hasLocal() ? 'localstorage' : 'memory';
     },
     async read() {
-      if (hasIdb()) {
-        try {
-          const val = await idbDriver.read();
-          if (val) return val;
-        } catch {
-          idbBroken = true;
-        }
+      if (active) return active.read();
+      const pending = initPromise;
+      if (pending) {
+        await pending;
+        return (active ?? memoryDriver).read();
       }
-      if (hasLocal()) {
-        const localVal = await localDriver.read();
-        if (localVal) return localVal;
-      }
-      return memoryFallback.read();
+      initPromise = resolveInitial().finally(() => {
+        initPromise = null;
+      });
+      return initPromise;
     },
     async write(state) {
-      if (hasIdb()) {
-        try {
-          await idbDriver.write(state);
-          return;
-        } catch {
-          idbBroken = true;
+      if (!active) {
+        const pending = initPromise;
+        if (pending) {
+          await pending;
+        } else {
+          initPromise = resolveInitial().finally(() => {
+            initPromise = null;
+          });
+          await initPromise;
         }
       }
-      if (hasLocal()) {
-        try {
-          await localDriver.write(state);
-          return;
-        } catch {
-          // fall back to memory if browser localStorage is blocked/full
-        }
+      const driver = active ?? memoryDriver;
+      try {
+        await driver.write(state);
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
+        throw new DomainError(
+          'storage_write_failed',
+          '学习数据没有保存到浏览器存储，请检查存储空间或浏览器隐私设置后重试。',
+        );
       }
-      await memoryFallback.write(state);
     },
     async clear() {
-      if (hasIdb()) {
-        try {
-          await idbDriver.clear();
-        } catch {
-          idbBroken = true;
-        }
-      }
-      if (hasLocal()) {
-        await localDriver.clear();
-      }
-      await memoryFallback.clear();
+      if (hasIdb()) await idbDriver.clear().catch(() => undefined);
+      if (hasLocal()) await localDriver.clear();
+      await memoryDriver.clear();
     },
   };
 }
@@ -458,6 +502,8 @@ export function createEmptyState(timezone = resolveTimezone()): FoldDatabaseStat
   };
 }
 
+const IDEMPOTENCY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
 function makeId(prefix: string): string {
   const rand =
     typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
@@ -470,11 +516,60 @@ function normalizeUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
+/**
+ * Cross-tab coordination. The whole database is one snapshot, so two open tabs would otherwise
+ * each write back their own stale copy and silently erase the other tab's reviews.
+ */
+export interface TabSync {
+  /** Token identifying the last committed write (any tab). */
+  readRevision(): string | null;
+  /** Publishes a new token after this tab commits a write. Returns `false` if publishing failed. */
+  publishRevision(revision: string): boolean | void;
+  /** Runs `task` while holding an exclusive cross-tab lock. */
+  withLock<T>(task: () => Promise<T>): Promise<T>;
+}
+
+export const DB_REVISION_KEY = 'fold:db:rev';
+
+export function createBrowserTabSync(key = DB_REVISION_KEY): TabSync | null {
+  let store: Storage | null = null;
+  try {
+    store = typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null;
+  } catch {
+    store = null;
+  }
+  if (!store) return null;
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  return {
+    readRevision() {
+      try {
+        return store.getItem(key);
+      } catch {
+        return null;
+      }
+    },
+    publishRevision(revision) {
+      try {
+        store.setItem(key, revision);
+        return true;
+      } catch {
+        // Quota or privacy mode: other tabs simply will not be notified.
+        return false;
+      }
+    },
+    withLock<T>(task: () => Promise<T>): Promise<T> {
+      return locks ? (locks.request('fold-db-write', task) as Promise<T>) : task();
+    },
+  };
+}
+
 export interface RepositoryOptions {
   driver?: StorageDriver;
   credentialStore?: CredentialStore;
   now?: () => Date;
   appVersion?: string;
+  /** Pass `null` to disable cross-tab coordination (default: browser localStorage + Web Locks). */
+  tabSync?: TabSync | null;
 }
 
 export class FoldRepository {
@@ -483,6 +578,9 @@ export class FoldRepository {
   private readonly nowFn: () => Date;
   private readonly appVersion: string;
   private cached: FoldDatabaseState | null = null;
+  private cachedRevision: string | null = null;
+  private cacheGeneration = 0;
+  private readonly tabSync: TabSync | null;
   private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(options: RepositoryOptions = {}) {
@@ -490,6 +588,7 @@ export class FoldRepository {
     this.credentials = options.credentialStore ?? createBrowserCredentialStore();
     this.nowFn = options.now ?? (() => new Date());
     this.appVersion = options.appVersion ?? '0.2.0';
+    this.tabSync = options.tabSync === undefined ? createBrowserTabSync() : options.tabSync;
   }
 
   private nowIso(): string {
@@ -502,41 +601,71 @@ export class FoldRepository {
   }
 
   private async loadState(): Promise<FoldDatabaseState> {
-    if (this.cached) return this.cached;
+    const revision = this.tabSync?.readRevision() ?? null;
+    if (this.cached && revision === this.cachedRevision) return this.cached;
+    // Another tab committed since we cached (or nothing cached yet): re-read from storage.
+    // Track generation so a slow read finishing after a newer mutate() or loadState()
+    // cannot roll back the cache to a stale snapshot.
+    const gen = ++this.cacheGeneration;
     const stored = await this.driver.read();
+    let loaded: FoldDatabaseState;
     if (stored) {
       for (const card of stored.cards) {
         card.tags = normalizeTags(card.tags);
         card.mistakeNote = card.mistakeNote ?? null;
       }
-      this.cached = stored;
-      return stored;
+      loaded = stored;
+    } else {
+      loaded = createEmptyState();
     }
-    const fresh = createEmptyState();
-    this.cached = fresh;
-    return fresh;
+    const latestRevision = this.tabSync?.readRevision() ?? null;
+    if (this.cacheGeneration === gen && latestRevision === revision) {
+      this.cached = loaded;
+      this.cachedRevision = revision;
+    }
+    return loaded;
   }
 
   private async mutate<T>(fn: (state: FoldDatabaseState) => T | Promise<T>): Promise<T> {
-    const task = this.writeQueue.then(async () => {
+    const run = async () => {
       const current = cloneState(await this.loadState());
       const result = await fn(current);
       for (const card of current.cards) card.mistakeNote = card.mistakeNote ?? null;
       await this.driver.write(current);
+      this.cacheGeneration += 1;
       this.cached = current;
+      if (this.tabSync) {
+        const revision = `${this.nowFn().getTime().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        const published = this.tabSync.publishRevision(revision);
+        this.cachedRevision = published === false ? this.tabSync.readRevision() : revision;
+      }
       return result;
-    });
+    };
+    const task = this.writeQueue.then(() => (this.tabSync ? this.tabSync.withLock(run) : run()));
     this.writeQueue = task.catch(() => undefined);
     return task;
   }
 
+  /**
+   * Reads run against the cached state directly and only the (usually small) result is copied,
+   * instead of deep-cloning the entire database on every read. Callbacks must not mutate state;
+   * under Vitest the cached state is deep-frozen so any accidental write fails loudly.
+   */
   private async readOnly<T>(fn: (state: FoldDatabaseState) => T): Promise<T> {
     await this.writeQueue.catch(() => undefined);
     const current = await this.loadState();
-    return fn(cloneState(current));
+    if (FREEZE_READ_STATE) deepFreeze(current);
+    return structuredClone(fn(current));
   }
 
   async recoverInterruptedState(): Promise<void> {
+    const needsRecovery = await this.readOnly(
+      (state) =>
+        state.messages.some((msg) => msg.status === 'streaming') ||
+        state.attempts.some((att) => att.status === 'grading'),
+    );
+    if (!needsRecovery) return;
+
     await this.mutate((state) => {
       let changed = false;
       for (const msg of state.messages) {
@@ -2736,12 +2865,12 @@ export class FoldRepository {
   private pickCardForConcept(state: FoldDatabaseState, conceptId: string): CardRecord | null {
     const active = this.activeCardsForConcept(state, conceptId);
     if (active.length === 0) return null;
-    const attemptCounts = new Map<string, number>();
-    for (const card of active) {
-      attemptCounts.set(
-        card.id,
-        state.attempts.filter((a) => a.cardId === card.id).length,
-      );
+    const attemptCounts = new Map<string, number>(active.map((card) => [card.id, 0]));
+    if (active.length > 1) {
+      for (const a of state.attempts) {
+        const count = attemptCounts.get(a.cardId);
+        if (count !== undefined) attemptCounts.set(a.cardId, count + 1);
+      }
     }
     return [...active].sort((a, b) => {
       const ca = attemptCounts.get(a.id) ?? 0;
@@ -2783,9 +2912,19 @@ export class FoldRepository {
     const newServedToday = [...servedToday.values()].filter((kind) => kind === 'new').length;
     const reviewServedToday = servedToday.size - newServedToday;
 
+    const openAttemptIds = new Set(
+      todayAssignments
+        .filter((d) => d.kind === 'review' && d.completedAt === null && d.attemptId)
+        .map((d) => d.attemptId as string),
+    );
+    const openAttempts = new Map(
+      openAttemptIds.size > 0
+        ? state.attempts.filter((a) => openAttemptIds.has(a.id)).map((a) => [a.id, a] as const)
+        : [],
+    );
     const openReviewToday = todayAssignments.filter((d) => {
       if (d.kind !== 'review' || d.completedAt !== null) return false;
-      const att = d.attemptId ? state.attempts.find((a) => a.id === d.attemptId) : undefined;
+      const att = d.attemptId ? openAttempts.get(d.attemptId) : undefined;
       return !att || (att.status !== 'abandoned' && att.status !== 'confirmed');
     }).length;
 
@@ -2807,14 +2946,21 @@ export class FoldRepository {
 
   private computeBlockedConcepts(state: FoldDatabaseState, today: string): BlockedConcept[] {
     const out: BlockedConcept[] = [];
+    // Group once: scanning every card for every concept made this O(concepts × cards),
+    // and it runs on every overview / review confirmation.
+    const cardsByConcept = new Map<string, CardRecord[]>();
+    for (const card of state.cards) {
+      if (card.archivedAt !== null) continue;
+      const list = cardsByConcept.get(card.conceptId);
+      if (list) list.push(card);
+      else cardsByConcept.set(card.conceptId, [card]);
+    }
     for (const concept of state.concepts) {
       if (concept.archivedAt !== null) continue;
       const isDueOrNew = isDueReviewConcept(concept, today) || isNewConcept(concept);
       if (!isDueOrNew) continue;
-      const cards = state.cards.filter(
-        (c) => c.conceptId === concept.id && c.archivedAt === null,
-      );
-      if (cards.length === 0) continue;
+      const cards = cardsByConcept.get(concept.id);
+      if (!cards || cards.length === 0) continue;
       const hasActive = cards.some(
         (c) => c.status === 'active' && c.currentRevisionId !== null,
       );
@@ -2964,16 +3110,25 @@ export class FoldRepository {
 
       const { stats, servedToday } = this.computeQueueStateForDay(state, today);
 
+      // Precompute per-concept lookups once instead of rescanning all cards/attempts per concept.
+      const conceptsWithActiveCard = new Set<string>();
+      for (const ca of state.cards) {
+        if (ca.status === 'active' && ca.archivedAt === null && ca.currentRevisionId !== null) {
+          conceptsWithActiveCard.add(ca.conceptId);
+        }
+      }
+      const abandonedToday = new Map<string, number>();
+      for (const a of state.attempts) {
+        if (a.localDate === today && a.status === 'abandoned') {
+          abandonedToday.set(a.conceptId, (abandonedToday.get(a.conceptId) ?? 0) + 1);
+        }
+      }
+
       const candidates = state.concepts
         .filter((c) => c.archivedAt === null && !servedToday.has(c.id))
         .map((concept) => {
-          if (!this.pickCardForConcept(state, concept.id)) return null;
-          const abandonedTodayCount = state.attempts.filter(
-            (a) =>
-              a.conceptId === concept.id &&
-              a.localDate === today &&
-              a.status === 'abandoned',
-          ).length;
+          if (!conceptsWithActiveCard.has(concept.id)) return null;
+          const abandonedTodayCount = abandonedToday.get(concept.id) ?? 0;
           if (isDueReviewConcept(concept, today)) {
             return { concept, kind: 'review' as const, abandonedTodayCount };
           }
@@ -3662,11 +3817,16 @@ export class FoldRepository {
         overview: this.buildOverviewForState(state, today),
       };
 
+      // The overview is recomputed on replay, so storing it would only bloat every record forever.
+      // Keys guard against double-submits of a live session; a week of history is plenty.
+      const idempotencyCutoff = new Date(Date.parse(now) - IDEMPOTENCY_RETENTION_MS).toISOString();
+      state.idempotency = state.idempotency.filter((rec) => rec.createdAt >= idempotencyCutoff);
+      const { overview: _omitOverview, ...storedResponse } = response;
       state.idempotency.push({
         key: idempotencyKey,
         command: 'confirm_review',
         payloadHash,
-        response,
+        response: storedResponse,
         createdAt: now,
       });
 

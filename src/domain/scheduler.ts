@@ -187,7 +187,9 @@ export function applyGrade(
     if (reps === 1) {
       interval = 1;
     } else if (reps === 2) {
-      interval = 3;
+      // Second step is 3 days, but never shorter than an interval the card already earned
+      // (e.g. after an "easy" first step). For the usual 1-day first step this is exactly 3.
+      interval = Math.max(3, Math.round(Math.max(1, interval) * ease));
     } else {
       interval = Math.round(Math.max(1, interval) * ease);
     }
@@ -196,7 +198,10 @@ export function applyGrade(
       interval = Math.max(1, Math.round(interval * 0.6));
       ease = round2(Math.max(1.3, ease - 0.15));
     } else if (grade === 3) {
-      interval = Math.max(1, Math.round(interval * 1.3));
+      // "Easy" must always beat "good": on the first step round(1 * 1.3) would collapse to 1 day,
+      // making all four buttons schedule tomorrow. Jump straight to the second-step length instead.
+      const base = interval;
+      interval = reps === 1 ? 3 : Math.max(base + 1, Math.round(base * 1.3));
       ease = round2(Math.min(3.0, ease + 0.1));
     } else {
       ease = round2(Math.max(1.3, Math.min(3.0, ease)));

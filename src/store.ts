@@ -132,6 +132,13 @@ export const useApp = create<AppStore>((set, get) => ({
         view: firstView,
         history: [],
       });
+      if (bootstrap.storageDriver === 'memory') {
+        get().toast(
+          'error',
+          '本次学习不会被保存',
+          '浏览器禁用了本地存储（IndexedDB 与 localStorage 均不可用），关闭页面后进度会丢失。请退出无痕模式或允许站点数据后重新打开。',
+        );
+      }
     } catch (error) {
       const normalized = normalizeError(error);
       set({ ready: true, fatalError: normalized.message });

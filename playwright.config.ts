@@ -12,6 +12,9 @@ export default defineConfig({
     trace: 'retain-on-failure',
     ...devices['Desktop Chrome'],
     channel: process.env.PW_CHANNEL || 'chrome',
+    // Fixtures and assertions assume the app's default zone/locale; don't depend on the host machine.
+    timezoneId: 'Asia/Shanghai',
+    locale: 'zh-CN',
   },
   webServer: {
     command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',

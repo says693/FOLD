@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { parseGradeResult } from '../domain/cards';
 import { findCatalogSources } from '../domain/study-catalog';
+import { DomainError, type FoldDatabaseState } from '../domain/types';
+import { appService } from './app-service';
 import { simulateGuidedLesson } from './llm';
 import { parseStudyPack } from '../domain/study-pack';
 import { resetDemoWorkspace, seedDemoWorkspace } from './seed';
@@ -11,6 +13,8 @@ import {
   createLocalStorageDriver,
   createMemoryCredentialStore,
   createMemoryDriver,
+  type StorageDriver,
+  type TabSync,
 } from './storage';
 
 function makeRepo(nowIso = '2026-11-15T08:00:00Z') {
@@ -899,5 +903,427 @@ describe('batch cards, source extraction, insights, and free practice', () => {
     expect(after?.reviews).toEqual(before?.reviews);
     expect(after?.dailyAssignments).toEqual(before?.dailyAssignments);
     expect(after?.concepts).toEqual(before?.concepts);
+  });
+});
+
+function makeSharedTabs() {
+  let revision: string | null = null;
+  let lock: Promise<unknown> = Promise.resolve();
+  const sync: TabSync = {
+    readRevision: () => revision,
+    publishRevision: (next) => {
+      revision = next;
+    },
+    withLock: (task) => {
+      const run = lock.then(task);
+      lock = run.catch(() => undefined);
+      return run;
+    },
+  };
+  const driver = createMemoryDriver();
+  const open = () => new FoldRepository({ driver, credentialStore: createMemoryCredentialStore(), tabSync: sync });
+  return { driver, open };
+}
+
+describe('storage robustness', () => {
+  it('does not lose another tab\'s writes when both tabs hold a cached snapshot', async () => {
+    const { driver, open } = makeSharedTabs();
+    const tabA = open();
+    const tabB = open();
+    // Both tabs load (and cache) the empty database.
+    expect(await tabA.listCards()).toEqual([]);
+    expect(await tabB.listCards()).toEqual([]);
+
+    await tabA.batchCreateCards([{ conceptName: '甲', question: '甲是什么？', answer: '甲。' }], { autoAccept: true });
+    // Tab B sees A's card instead of its stale cache...
+    expect((await tabB.listCards()).map((c) => c.conceptName)).toEqual(['甲']);
+    // ...and its own write builds on top of it rather than overwriting it.
+    await tabB.batchCreateCards([{ conceptName: '乙', question: '乙是什么？', answer: '乙。' }], { autoAccept: true });
+
+    const stored = await driver.read();
+    expect(stored?.cards.length).toBe(2);
+    expect((await tabA.listCards()).length).toBe(2);
+  });
+
+  it('keeps concurrent writes from two tabs instead of last-writer-wins', async () => {
+    const { driver, open } = makeSharedTabs();
+    const tabA = open();
+    const tabB = open();
+    await Promise.all([tabA.listCards(), tabB.listCards()]);
+    await Promise.all([
+      tabA.batchCreateCards([{ conceptName: '甲', question: '甲？', answer: '甲。' }]),
+      tabB.batchCreateCards([{ conceptName: '乙', question: '乙？', answer: '乙。' }]),
+    ]);
+    expect((await driver.read())?.cards.length).toBe(2);
+  });
+
+  it('surfaces write failures instead of silently switching to a volatile backend', async () => {
+    const fakeStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: () => undefined,
+      clear: () => undefined,
+      key: () => null,
+      length: 0,
+    } as Storage;
+    const prevLs = (globalThis as Record<string, unknown>).localStorage;
+    (globalThis as Record<string, unknown>).localStorage = fakeStorage;
+    try {
+      const driver = createAutoDriver();
+      const repo = new FoldRepository({ driver, credentialStore: createMemoryCredentialStore(), tabSync: null });
+      await expect(repo.importSource({ title: '会失败', kind: 'md', text: '一段原文。' }))
+        .rejects.toMatchObject({ code: 'storage_quota_exceeded' });
+      // Still bound to localStorage: never quietly degrades to memory mid-session.
+      expect(driver.kind).toBe('localstorage');
+      // The failed write was not applied to the in-memory view either.
+      expect(await repo.listSources()).toEqual([]);
+    } finally {
+      if (prevLs === undefined) delete (globalThis as Record<string, unknown>).localStorage;
+      else (globalThis as Record<string, unknown>).localStorage = prevLs;
+    }
+  });
+
+  it('stores idempotency records without the overview snapshot and still replays them', async () => {
+    const { repo, driver } = makeRepo();
+    await repo.batchCreateCards([{ conceptName: '甲', question: '甲是什么？', answer: '甲。' }], { autoAccept: true, mode: 'self' });
+    const { task } = await repo.nextReviewTask();
+    if (!task) throw new Error('expected a task');
+    await repo.submitAnswer(task.attempt.id, '甲');
+    const first = await repo.confirmReview({ attemptId: task.attempt.id, grade: 2, idempotencyKey: 'key-1' });
+    const stored = await driver.read();
+    expect(stored?.idempotency).toHaveLength(1);
+    expect(stored?.idempotency[0].response.overview).toBeUndefined();
+
+    const replay = await repo.confirmReview({ attemptId: task.attempt.id, grade: 2, idempotencyKey: 'key-1' });
+    expect(replay.alreadyExisted).toBe(true);
+    expect(replay.dueOn).toBe(first.dueOn);
+    expect(replay.overview.completedToday).toBe(1);
+  });
+
+  it('prunes idempotency records older than a week', async () => {
+    const { repo, driver, setNow } = makeRepo('2026-11-01T08:00:00Z');
+    await repo.batchCreateCards(
+      [
+        { conceptName: '甲', question: '甲是什么？', answer: '甲。' },
+        { conceptName: '乙', question: '乙是什么？', answer: '乙。' },
+      ],
+      { autoAccept: true, mode: 'self' },
+    );
+    for (const [iso, key] of [['2026-11-01T08:00:00Z', 'old'], ['2026-11-15T08:00:00Z', 'new']] as const) {
+      setNow(iso);
+      const { task } = await repo.nextReviewTask();
+      if (!task) throw new Error('expected a task');
+      await repo.submitAnswer(task.attempt.id, '答');
+      await repo.confirmReview({ attemptId: task.attempt.id, grade: 2, idempotencyKey: key });
+    }
+    expect((await driver.read())?.idempotency.map((rec) => rec.key)).toEqual(['new']);
+  });
+
+  it('returns read results that cannot alias the cached database', async () => {
+    const { repo } = makeRepo();
+    const settings = await repo.getStudySettings();
+    settings.dailyNew = 999;
+    expect((await repo.getStudySettings()).dailyNew).not.toBe(999);
+  });
+
+  it('does not roll back cache or drop committed writes when a slow read finishes after mutate', async () => {
+    let revision: string | null = null;
+    let lock: Promise<unknown> = Promise.resolve();
+    const sync: TabSync = {
+      readRevision: () => revision,
+      publishRevision: (next) => {
+        revision = next;
+        return true;
+      },
+      withLock: (task) => {
+        const run = lock.then(task);
+        lock = run.catch(() => undefined);
+        return run;
+      },
+    };
+    const backing = createMemoryDriver();
+    let holdNextRead = false;
+    let releaseRead: (() => void) | null = null;
+    let readStarted: (() => void) | null = null;
+    const readStartedPromise = new Promise<void>((resolve) => {
+      readStarted = resolve;
+    });
+    const slowDriver: StorageDriver = {
+      kind: 'indexeddb',
+      async read() {
+        const snap = await backing.read();
+        if (holdNextRead) {
+          holdNextRead = false;
+          readStarted?.();
+          await new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+        }
+        return snap;
+      },
+      write: (state) => backing.write(state),
+      clear: () => backing.clear(),
+    };
+
+    const repo = new FoldRepository({
+      driver: slowDriver,
+      credentialStore: createMemoryCredentialStore(),
+      tabSync: sync,
+    });
+    await repo.batchCreateCards([{ conceptName: '甲', question: '甲？', answer: '甲。' }], { autoAccept: true });
+
+    // Force next readOnly() to miss cache and suspend while holding the old snapshot.
+    revision = 'external-rev';
+    holdNextRead = true;
+    const slowRead = repo.listCards();
+    await readStartedPromise;
+
+    // A concurrent write commits on the same tab before the slow read resolves.
+    await repo.batchCreateCards([{ conceptName: '乙', question: '乙？', answer: '乙。' }], { autoAccept: true });
+    releaseRead!();
+    await slowRead;
+
+    // Subsequent writes must still include 乙 instead of resurrecting the stale snapshot.
+    await repo.batchCreateCards([{ conceptName: '丙', question: '丙？', answer: '丙。' }], { autoAccept: true });
+    const storedNames = ((await backing.read())?.concepts ?? []).map((c) => c.name);
+    expect(storedNames).toEqual(['甲', '乙', '丙']);
+  });
+
+  it('skips storage writes on clean recovery and still boots when storage is full', async () => {
+    const seedDriver = createMemoryDriver();
+    const seedRepo = new FoldRepository({
+      driver: seedDriver,
+      credentialStore: createMemoryCredentialStore(),
+      tabSync: null,
+    });
+    await seedRepo.batchCreateCards([{ conceptName: '已有卡', question: 'Q', answer: 'A' }], { autoAccept: true });
+    const existing = await seedDriver.read();
+
+    let writes = 0;
+    const fullDriver: StorageDriver = {
+      kind: 'indexeddb',
+      read: async () => (existing ? (JSON.parse(JSON.stringify(existing)) as FoldDatabaseState) : null),
+      write: async () => {
+        writes += 1;
+        throw new DomainError('storage_write_failed', '存储空间不足');
+      },
+      clear: async () => undefined,
+    };
+
+    const prevRepo = appService.getRepository();
+    try {
+      appService.setRepository(
+        new FoldRepository({
+          driver: fullDriver,
+          credentialStore: createMemoryCredentialStore(),
+          tabSync: null,
+        }),
+      );
+      const bootstrap = await appService.bootstrap();
+      expect(writes).toBe(0);
+      expect(bootstrap.overview.newAvailable).toBe(1);
+    } finally {
+      appService.setRepository(prevRepo);
+    }
+  });
+
+  it('persists legacy localStorage snapshot into IndexedDB and clears the old key', async () => {
+    const seedDriver = createMemoryDriver();
+    const seedRepo = new FoldRepository({
+      driver: seedDriver,
+      credentialStore: createMemoryCredentialStore(),
+      tabSync: null,
+    });
+    await seedRepo.batchCreateCards([{ conceptName: '旧卡', question: 'Q', answer: 'A' }], { autoAccept: true });
+    const legacy = await seedDriver.read();
+
+    const lsMap = new Map<string, string>([['fold:db:v1', JSON.stringify(legacy)]]);
+    const fakeLs = {
+      getItem: (k: string) => lsMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        lsMap.set(k, v);
+      },
+      removeItem: (k: string) => {
+        lsMap.delete(k);
+      },
+      clear: () => lsMap.clear(),
+      key: () => null,
+      get length() {
+        return lsMap.size;
+      },
+    } as Storage;
+
+    let idbRecord: unknown = undefined;
+    const fakeIdb = {
+      open: () => {
+        const req: Record<string, unknown> = {};
+        setTimeout(() => {
+          const db = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore: () => undefined,
+            close: () => undefined,
+            transaction: () => {
+              const tx: Record<string, unknown> = {};
+              const store = {
+                get: () => {
+                  const getReq: Record<string, unknown> = {};
+                  setTimeout(() => {
+                    getReq.result = idbRecord;
+                    (getReq.onsuccess as (() => void) | undefined)?.();
+                  }, 0);
+                  return getReq;
+                },
+                put: (val: unknown) => {
+                  idbRecord = val;
+                  setTimeout(() => {
+                    (tx.oncomplete as (() => void) | undefined)?.();
+                  }, 0);
+                },
+                delete: () => {
+                  idbRecord = undefined;
+                  setTimeout(() => {
+                    (tx.oncomplete as (() => void) | undefined)?.();
+                  }, 0);
+                },
+              };
+              return Object.assign(tx, { objectStore: () => store });
+            },
+          };
+          req.result = db;
+          (req.onsuccess as (() => void) | undefined)?.();
+        }, 0);
+        return req;
+      },
+    };
+
+    const prevLs = (globalThis as Record<string, unknown>).localStorage;
+    const prevIdb = (globalThis as Record<string, unknown>).indexedDB;
+    (globalThis as Record<string, unknown>).localStorage = fakeLs;
+    (globalThis as Record<string, unknown>).indexedDB = fakeIdb;
+    try {
+      const driver = createAutoDriver();
+      const first = await driver.read();
+      const second = await driver.read();
+      expect(driver.kind).toBe('indexeddb');
+      expect(first?.cards.length).toBe(1);
+      expect(second?.cards.length).toBe(1);
+      expect(lsMap.has('fold:db:v1')).toBe(false);
+    } finally {
+      if (prevLs === undefined) delete (globalThis as Record<string, unknown>).localStorage;
+      else (globalThis as Record<string, unknown>).localStorage = prevLs;
+      if (prevIdb === undefined) delete (globalThis as Record<string, unknown>).indexedDB;
+      else (globalThis as Record<string, unknown>).indexedDB = prevIdb;
+    }
+  });
+
+  it('keeps legacy localStorage intact when IndexedDB fails to write during migration', async () => {
+    const seedDriver = createMemoryDriver();
+    const seedRepo = new FoldRepository({
+      driver: seedDriver,
+      credentialStore: createMemoryCredentialStore(),
+      tabSync: null,
+    });
+    await seedRepo.batchCreateCards([{ conceptName: '保留旧卡', question: 'Q', answer: 'A' }], { autoAccept: true });
+    const legacy = await seedDriver.read();
+
+    const lsMap = new Map<string, string>([['fold:db:v1', JSON.stringify(legacy)]]);
+    const fakeLs = {
+      getItem: (k: string) => lsMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        lsMap.set(k, v);
+      },
+      removeItem: (k: string) => {
+        lsMap.delete(k);
+      },
+      clear: () => lsMap.clear(),
+      key: () => null,
+      get length() {
+        return lsMap.size;
+      },
+    } as Storage;
+
+    const readOnlyIdb = {
+      open: () => {
+        const req: Record<string, unknown> = {};
+        setTimeout(() => {
+          const db = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore: () => undefined,
+            close: () => undefined,
+            transaction: () => {
+              const tx: Record<string, unknown> = {};
+              const store = {
+                get: () => {
+                  const getReq: Record<string, unknown> = {};
+                  setTimeout(() => {
+                    getReq.result = undefined;
+                    (getReq.onsuccess as (() => void) | undefined)?.();
+                  }, 0);
+                  return getReq;
+                },
+                put: () => {
+                  setTimeout(() => {
+                    tx.error = new Error('IDB read-only');
+                    (tx.onerror as (() => void) | undefined)?.();
+                  }, 0);
+                },
+              };
+              return Object.assign(tx, { objectStore: () => store });
+            },
+          };
+          req.result = db;
+          (req.onsuccess as (() => void) | undefined)?.();
+        }, 0);
+        return req;
+      },
+    };
+
+    const prevLs = (globalThis as Record<string, unknown>).localStorage;
+    const prevIdb = (globalThis as Record<string, unknown>).indexedDB;
+    (globalThis as Record<string, unknown>).localStorage = fakeLs;
+    (globalThis as Record<string, unknown>).indexedDB = readOnlyIdb;
+    try {
+      const driver = createAutoDriver();
+      const loaded = await driver.read();
+      expect(driver.kind).toBe('localstorage');
+      expect(loaded?.cards.length).toBe(1);
+      expect(lsMap.has('fold:db:v1')).toBe(true);
+    } finally {
+      if (prevLs === undefined) delete (globalThis as Record<string, unknown>).localStorage;
+      else (globalThis as Record<string, unknown>).localStorage = prevLs;
+      if (prevIdb === undefined) delete (globalThis as Record<string, unknown>).indexedDB;
+      else (globalThis as Record<string, unknown>).indexedDB = prevIdb;
+    }
+  });
+
+  it('does not thrash storage reads when publishRevision fails', async () => {
+    const backing = createMemoryDriver();
+    let reads = 0;
+    const countedDriver: StorageDriver = {
+      kind: 'indexeddb',
+      async read() {
+        reads += 1;
+        return backing.read();
+      },
+      write: (s) => backing.write(s),
+      clear: () => backing.clear(),
+    };
+    const failingSync: TabSync = {
+      readRevision: () => 'stuck-rev',
+      publishRevision: () => false,
+      withLock: (task) => task(),
+    };
+    const repo = new FoldRepository({
+      driver: countedDriver,
+      credentialStore: createMemoryCredentialStore(),
+      tabSync: failingSync,
+    });
+    await repo.batchCreateCards([{ conceptName: '甲', question: 'Q', answer: 'A' }], { autoAccept: true });
+    const readsAfterWrite = reads;
+    await repo.listCards();
+    await repo.listCards();
+    expect(reads).toBe(readsAfterWrite);
   });
 });
