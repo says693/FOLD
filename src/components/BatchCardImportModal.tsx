@@ -18,6 +18,7 @@ const FORMAT_LABELS: Record<string, string> = {
   qa: 'Q/A 问答',
   delimiter: '术语与定义',
   tsv: 'Anki / TSV',
+  csv: '表格 CSV',
   markdown: 'Markdown 问答',
   cloze: '挖空填空卡',
   unknown: '未识别',
@@ -25,6 +26,7 @@ const FORMAT_LABELS: Record<string, string> = {
 
 const QA_SAMPLE = 'Q: 什么是间隔重复？\nA: 在逐渐拉长的时间间隔后复习内容，帮助长期记忆。\n\nQ: 什么是主动回忆？\nA: 先尝试从记忆中提取答案，再查看参考内容。';
 const TSV_SAMPLE = '问题\t答案\n什么是间隔重复？\t在逐渐拉长的时间间隔后复习内容。\n什么是主动回忆？\t先尝试从记忆中提取答案，再查看参考内容。';
+const CSV_SAMPLE = '概念,问题,答案,标签\nHTTP,"GET, POST 是什么？","使用 HTTP 方法获取资源。\nGET 读取资源，POST 提交数据。",网络;协议\n主动回忆,如何开始回忆？,先尝试从记忆中提取答案。,';
 const CLOZE_SAMPLE = '主动回忆\n回忆时应先{{尝试从记忆中提取答案}}，再查看参考内容。\n\n间隔重复\n复习安排应采用{{c1::逐渐拉长的时间间隔::核心策略}}，帮助内容进入长期记忆。\n\n费曼技巧\n用自己的话{{解释一个概念}}，更容易发现理解缺口。';
 
 export function BatchCardImportModal({ open, onClose, onImported }: BatchCardImportModalProps) {
@@ -73,12 +75,13 @@ export function BatchCardImportModal({ open, onClose, onImported }: BatchCardImp
         <div className="batch-import-toolbar">
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRawText(QA_SAMPLE)}>填入 Q/A 示例</button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRawText(TSV_SAMPLE)}>填入 Anki/TSV 示例</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRawText(CSV_SAMPLE)}>填入 CSV 示例</button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRawText(CLOZE_SAMPLE)}>填入挖空填空示例</button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => fileInputRef.current?.click()}>上传文件</button>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md,.tsv,.csv,text/plain,text/markdown,text/tab-separated-values"
+            accept=".txt,.md,.tsv,.csv,text/plain,text/markdown,text/tab-separated-values,text/csv"
             hidden
             onChange={(event) => {
               void loadFile(event.target.files?.[0]);
@@ -92,7 +95,7 @@ export function BatchCardImportModal({ open, onClose, onImported }: BatchCardImp
           aria-label="批量卡片内容"
           value={rawText}
           onChange={(event) => setRawText(event.target.value)}
-          placeholder={'粘贴 Q: 问题 / A: 答案、术语：定义、问题 | 答案、Anki TSV，或 Markdown 标题与问答。'}
+          placeholder={'粘贴 Q: 问题 / A: 答案、术语：定义、问题 | 答案、Anki TSV、CSV，或 Markdown 标题与问答。'}
         />
         <label className="field">
           <span className="field-label">统一标签（可选，逗号或空格分隔）</span>

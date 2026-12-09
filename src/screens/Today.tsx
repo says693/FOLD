@@ -29,6 +29,7 @@ import type { CatchupRestoreSnapshot, CatchupTargetDays } from '@/domain/catchup
 import type { BlockedConcept, LearningInsights, QueuePreview } from '@/domain/types';
 import { computeStudyMilestones } from '@/domain/milestones';
 import { exportStudyDigestMarkdown } from '@/domain/study-digest';
+import { computeWeeklyGoalProgress, loadWeeklyGoalTarget, saveWeeklyGoalTarget } from '@/domain/weekly-goal';
 import { BeginnerGuideCard } from '@/components/BeginnerGuideCard';
 import { ExamGoalCard } from '@/components/ExamGoalCard';
 import { FocusTimerPill } from '@/components/FocusTimerPill';
@@ -99,6 +100,7 @@ export function TodayScreen() {
   const [catchupDays, setCatchupDays] = useState<CatchupTargetDays>(5);
   const [catchupRestore, setCatchupRestore] = useState<CatchupRestoreSnapshot | null>(() => loadCatchupRestore());
   const [catchupBusy, setCatchupBusy] = useState(false);
+  const [weeklyGoalTarget, setWeeklyGoalTarget] = useState<number>(() => loadWeeklyGoalTarget());
   const loadRevision = useRef(0);
 
   const load = useCallback(async () => {
@@ -160,8 +162,13 @@ export function TodayScreen() {
   const week = overview?.last7 ?? [];
   const weekMax = Math.max(1, ...week.map((day) => day.reviews));
   const weekTotal = week.reduce((sum, day) => sum + day.reviews, 0);
+  const weeklyGoalProgress = computeWeeklyGoalProgress(week, weeklyGoalTarget);
   const blocked: BlockedConcept[] = preview?.blocked ?? [];
   const date = overview?.localDate;
+
+  function updateWeeklyGoal(days: number) {
+    setWeeklyGoalTarget(saveWeeklyGoalTarget(days));
+  }
 
   async function exportDigest() {
     if (!insights) return;
@@ -570,6 +577,40 @@ export function TodayScreen() {
                     <span className="week-day">{weekdayCN(day.date).slice(-1)}</span>
                   </div>
                 ))}
+              </div>
+              <div className="weekly-goal-bar">
+                <div className="weekly-goal-head">
+                  <span className={`weekly-goal-status${weeklyGoalProgress.achieved ? ' achieved' : ''}`}>
+                    {weeklyGoalProgress.statusLabel}
+                  </span>
+                  <div className="weekly-goal-target" role="group" aria-label="每周学习天数目标">
+                    <span className="faint small">目标</span>
+                    {[3, 4, 5, 6, 7].map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        className={`weekly-goal-btn${weeklyGoalTarget === days ? ' active' : ''}`}
+                        aria-pressed={weeklyGoalTarget === days}
+                        onClick={() => updateWeeklyGoal(days)}
+                      >
+                        {days}天
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div
+                  className="weekly-goal-track"
+                  role="progressbar"
+                  aria-label="本周学习目标进度"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={weeklyGoalProgress.pct}
+                >
+                  <div
+                    className={`weekly-goal-fill${weeklyGoalProgress.achieved ? ' achieved' : ''}`}
+                    style={{ width: `${weeklyGoalProgress.pct}%` }}
+                  />
+                </div>
               </div>
             </div>
           </section>

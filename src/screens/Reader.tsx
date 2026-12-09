@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { CardLintHints } from '@/components/CardLintHints';
 import { ImportModal } from '@/components/ImportModal';
 import { Modal } from '@/components/Modal';
 import { SpeakButton } from '@/components/SpeakButton';
@@ -23,7 +24,14 @@ import {
   saveReaderProgress,
   type ReaderFontSize,
 } from '@/domain/reader-toc';
-import { contentHashShort, sourceKicker, splitSourceBlocks } from '@/domain/source';
+import { buildSelectionClozeDraft } from '@/domain/selection-cloze';
+import {
+  contentHashShort,
+  contextAround,
+  sourceKicker,
+  splitSourceBlocks,
+  truncateChars,
+} from '@/domain/source';
 import type { SourceAnnotation, SourceDetail } from '@/domain/types';
 import { normalizeError } from '@/lib/errors';
 import { formatDateCN, relativeTime, sourceKindLabel, trustLabel } from '@/lib/format';
@@ -60,6 +68,7 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
   const [cardConcept, setCardConcept] = useState('');
   const [cardQuestion, setCardQuestion] = useState('');
   const [cardAnswer, setCardAnswer] = useState('');
+  const [cardOriginMode, setCardOriginMode] = useState<'manual' | 'cloze'>('manual');
   const [cardBusy, setCardBusy] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [draftBanner, setDraftBanner] = useState(false);
@@ -98,6 +107,13 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
     setError(null);
     setSelection(null);
     setMarked(null);
+    if (!cardBusy) {
+      setCardSelection(null);
+      setCardConcept('');
+      setCardQuestion('');
+      setCardAnswer('');
+      setCardOriginMode('manual');
+    }
 
     appService
       .sourceDetail(sourceId, activeRevisionId)
@@ -135,6 +151,11 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
     });
   }, [detail]);
   const toc = useMemo(() => extractReaderToc(blocks), [blocks]);
+  const cardEvidencePreview = cardSelection ? truncateChars(cardSelection.exact, 220) : '';
+  const cardEvidenceWasTruncated =
+    cardSelection !== null &&
+    (cardSelection.exact.length > cardEvidencePreview.length ||
+      Array.from(cardSelection.exact).length > 220);
 
   useEffect(() => {
     if (!detail || detail.source.id !== sourceId || focusRange) return;
@@ -220,8 +241,61 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
     setCardConcept(selection.heading || detail.source.title);
     setCardQuestion('');
     setCardAnswer('');
+    setCardOriginMode('manual');
     window.getSelection()?.removeAllRanges();
     setSelection(null);
+  }
+
+  function applySelectionCloze(target: SelectionInfo, fromToolbar: boolean) {
+    if (!detail) return;
+    const content = detail.revision.content;
+    const built = buildSelectionClozeDraft({
+      content,
+      startUtf16: target.startUtf16,
+      endUtf16: target.endUtf16,
+      sourceTitle: detail.source.title,
+    });
+    if (!built.ok) {
+      toast('info', '无法转为挖空卡', built.error);
+      return;
+    }
+
+    const { prefix, suffix } = contextAround(
+      content,
+      built.draft.evidenceStartUtf16,
+      built.draft.evidenceEndUtf16,
+    );
+    const nextSelection: SelectionInfo = {
+      ...target,
+      exact: content.slice(built.draft.evidenceStartUtf16, built.draft.evidenceEndUtf16),
+      prefix,
+      suffix,
+      startUtf16: built.draft.evidenceStartUtf16,
+      endUtf16: built.draft.evidenceEndUtf16,
+    };
+    setCardSelection(nextSelection);
+    setCardConcept(built.draft.conceptName);
+    setCardQuestion(built.draft.question);
+    setCardAnswer(built.draft.answer);
+    setCardOriginMode('cloze');
+    if (fromToolbar) {
+      window.getSelection()?.removeAllRanges();
+      setSelection(null);
+    }
+  }
+
+  function openSelectionClozeModal() {
+    if (selection) applySelectionCloze(selection, true);
+  }
+
+  function convertSelectionToCloze() {
+    if (cardSelection) applySelectionCloze(cardSelection, false);
+  }
+
+  function closeSelectionCardModal() {
+    if (cardBusy) return;
+    setCardSelection(null);
+    setCardOriginMode('manual');
   }
 
   async function saveSelectionCard() {
@@ -248,13 +322,17 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
         question: cardQuestion.trim(),
         answer: cardAnswer.trim(),
         evidenceChunkId: chunk.id,
-        evidenceExcerpt: cardSelection.exact.slice(0, 220),
+        evidenceExcerpt: truncateChars(cardSelection.exact, 220),
         exerciseOrigin: 'adapted',
-        originNote: '从阅读选区直接创建 · 自评草稿',
+        originNote:
+          cardOriginMode === 'cloze'
+            ? '从阅读选区一键挖空 · 自评草稿'
+            : '从阅读选区直接创建 · 自评草稿',
         mode: 'self',
         sessionId: null,
       });
       setCardSelection(null);
+      setCardOriginMode('manual');
       await Promise.all([refreshLibrary(), refreshOverview(), markOnboarded()]);
       toast('success', '已保存为带证据草稿', '检查后点击「收下」即可进入队列。');
       navigate({ name: 'card', cardId: created.summary.id });
@@ -664,8 +742,8 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
             left: Math.max(
               12,
               Math.min(
-                window.innerWidth - 330,
-                (selection.rect?.left ?? 20) + (selection.rect?.width ?? 0) / 2 - 155,
+                Math.max(12, window.innerWidth - 360),
+                (selection.rect?.left ?? 20) + (selection.rect?.width ?? 0) / 2 - 170,
               ),
             ),
             top: Math.max(
@@ -696,6 +774,13 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
             onClick={openSelectionCardModal}
           >
             <PenLine size={11} style={{ verticalAlign: -2 }} aria-hidden="true" /> 从选区建卡
+          </button>
+          <button
+            type="button"
+            className="selection-action"
+            onClick={openSelectionClozeModal}
+          >
+            选区变挖空
           </button>
           <button
             type="button"
@@ -784,13 +869,13 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
         open={Boolean(cardSelection)}
         title="从选区直接建卡"
         subtitle="离线手写卡片，逐字绑定当前选中的原文位置。保存为草稿后可在卡片详情检查并收下。"
-        onClose={() => (cardBusy ? undefined : setCardSelection(null))}
+        onClose={closeSelectionCardModal}
         footer={
           <>
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => setCardSelection(null)}
+              onClick={closeSelectionCardModal}
               disabled={cardBusy}
             >
               取消
@@ -810,9 +895,11 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {cardSelection ? (
             <div className="evidence-box" style={{ marginTop: 0 }}>
-              <div className="evidence-excerpt">
-                “{cardSelection.exact.slice(0, 220)}
-                {cardSelection.exact.length > 220 ? '…' : ''}”
+              <div
+                className="evidence-excerpt"
+                title={cardEvidenceWasTruncated ? cardSelection.exact : undefined}
+              >
+                “{cardEvidencePreview}”
               </div>
               <div className="evidence-meta">
                 <span>{source.title}</span>
@@ -821,6 +908,25 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
               </div>
             </div>
           ) : null}
+          <div className="reader-modal-cloze-bar">
+            {cardOriginMode === 'manual' ? (
+              <>
+                <span>保留手写卡片，也可以从当前证据句生成挖空草稿。</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  onClick={convertSelectionToCloze}
+                  disabled={cardBusy}
+                >
+                  一键转为挖空卡
+                </button>
+              </>
+            ) : (
+              <span>
+                已将完整证据句转为 {'{{c1::...}}'} 挖空草稿；保存前可继续微调。
+              </span>
+            )}
+          </div>
           <Field label="概念名">
             <input
               className="input"
@@ -848,6 +954,7 @@ export function ReaderScreen({ sourceId, revisionId, focusRange = null }: Reader
               placeholder="写出核对时的标准答案…"
             />
           </Field>
+          <CardLintHints question={cardQuestion} answer={cardAnswer} />
         </div>
       </Modal>
     </div>

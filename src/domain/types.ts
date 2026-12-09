@@ -917,7 +917,7 @@ export interface SettingsView {
   sampleLoaded: boolean;
 }
 
-export type BatchCardFormat = 'qa' | 'delimiter' | 'tsv' | 'markdown' | 'cloze' | 'unknown';
+export type BatchCardFormat = 'qa' | 'delimiter' | 'tsv' | 'csv' | 'markdown' | 'cloze' | 'unknown';
 
 export interface BatchParsedCard {
   conceptName: string;

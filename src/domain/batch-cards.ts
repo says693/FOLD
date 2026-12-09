@@ -1,5 +1,6 @@
 import { contextAround, splitSourceBlocks } from './source';
 import { extractClozeAnswers, hasCloze, stripClozeToPlainAnswer } from './cloze';
+import { MAX_CSV_ROWS, looksLikeCsvCards, parseCsvCardItems } from './csv-cards';
 import type {
   BatchCardFormat,
   BatchParseResult,
@@ -367,6 +368,23 @@ export function parseBatchCards(rawText: string): BatchParseResult {
   } else if (hasMarkdown) {
     detectedFormat = 'markdown';
     parsed = parseMarkdown(lines);
+  } else if (!active.some(({ text }) => text.includes('\t')) && looksLikeCsvCards(input)) {
+    detectedFormat = 'csv';
+    const csvResult = parseCsvCardItems(input);
+    parsed = {
+      candidates: csvResult.items.map((item, index) => ({
+        ...item,
+        answer: item.answer.replace(/<br\s*\/?>/gi, '\n'),
+        line: index + 1,
+      })),
+      skipped: [...csvResult.skipped],
+    };
+    if (csvResult.truncated && !truncated) {
+      parsed.skipped.push({
+        line: 1,
+        reason: `CSV 超过 ${MAX_CSV_ROWS} 行或 ${MAX_BATCH_INPUT_CHARS} 字符，已截断处理。`,
+      });
+    }
   } else if (active.some(({ text }) => text.includes('\t')) || active.some(({ text }) => text.includes(','))) {
     detectedFormat = 'tsv';
     parsed = { candidates: [], skipped: [] };

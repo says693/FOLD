@@ -1,6 +1,6 @@
 import type { ReviewGrade } from './types';
 
-export const MAX_SESSION_ENTRIES = 200;
+export const MAX_SESSION_ENTRIES = 1000;
 
 export interface ReviewSessionEntry {
   attemptId: string;

@@ -60,6 +60,16 @@ describe('offline recall answer comparison', () => {
     expect(result.referenceSegments.map((segment) => segment.text).join('')).toBe('x'.repeat(4000));
   });
 
+  it('does not leave a lone surrogate when truncating a split emoji pair', () => {
+    const result = compareRecallAnswer('', `${'x'.repeat(3999)}😀tail`);
+    const text = result.referenceSegments.map((segment) => segment.text).join('');
+    expect(text).toBe('x'.repeat(3999));
+    expect(Array.from(text).every((char) => {
+      const code = char.charCodeAt(0);
+      return char.length === 2 || code < 0xd800 || code > 0xdfff;
+    })).toBe(true);
+  });
+
   it('returns zero coverage for a nonblank answer against an empty reference', () => {
     expect(compareRecallAnswer('answer', '').coveragePct).toBe(0);
   });

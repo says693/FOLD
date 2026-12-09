@@ -18,6 +18,15 @@ export interface AnswerDiffResult {
 const MAX_ANSWER_LENGTH = 4000;
 const STOPWORDS = new Set(['a', 'an', 'the', 'is', 'are', 'of', 'to', 'in', 'on', 'and', 'or', 'for', 'with']);
 
+function safeTruncate(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  let end = maxLength;
+  const before = text.charCodeAt(end - 1);
+  const after = text.charCodeAt(end);
+  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
+  return text.slice(0, end);
+}
+
 interface TokenSpan {
   kind: 'latin' | 'cjk';
   start: number;
@@ -141,8 +150,8 @@ function summaryFor(coveragePct: number): string {
 }
 
 export function compareRecallAnswer(userAnswer: string, referenceAnswer: string): AnswerDiffResult {
-  const cleanedUser = stripClozeToPlainAnswer(userAnswer.slice(0, MAX_ANSWER_LENGTH));
-  const cleanedRef = stripClozeToPlainAnswer(referenceAnswer.slice(0, MAX_ANSWER_LENGTH));
+  const cleanedUser = stripClozeToPlainAnswer(safeTruncate(userAnswer, MAX_ANSWER_LENGTH));
+  const cleanedRef = stripClozeToPlainAnswer(safeTruncate(referenceAnswer, MAX_ANSWER_LENGTH));
   const referenceSpans = tokenize(cleanedRef);
   const userUnits = unitsFor(tokenize(cleanedUser));
   const referenceUnits = unitsFor(referenceSpans);

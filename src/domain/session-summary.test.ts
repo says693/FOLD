@@ -25,12 +25,12 @@ describe('review session summaries', () => {
     expect(recordSessionEntry([], entry(4, { attemptId: '  ' }))).toHaveLength(1);
   });
 
-  it('keeps the latest 200 entries', () => {
+  it('keeps the latest 1000 entries', () => {
     const entries = Array.from({ length: MAX_SESSION_ENTRIES + 5 }, (_, index) => entry(index));
-    const limited = recordSessionEntry(entries, entry(300));
+    const limited = recordSessionEntry(entries, entry(MAX_SESSION_ENTRIES + 10));
     expect(limited).toHaveLength(MAX_SESSION_ENTRIES);
     expect(limited[0].attemptId).toBe('attempt-6');
-    expect(limited.at(-1)?.attemptId).toBe('attempt-300');
+    expect(limited.at(-1)?.attemptId).toBe(`attempt-${MAX_SESSION_ENTRIES + 10}`);
   });
 
   it('counts grades, retention, relearning, and finite non-negative latency averages', () => {

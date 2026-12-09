@@ -198,30 +198,30 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
           tags: summary.tags,
         });
         createdId = created.summary.id;
-        if (submitSeq !== flipSeqRef.current || sourceCardId !== cardId) return;
-        setFlipCreatedCardId(createdId);
+        if (submitSeq === flipSeqRef.current && sourceCardId === cardId) {
+          setFlipCreatedCardId(createdId);
+        }
       }
-      if (submitSeq !== flipSeqRef.current || sourceCardId !== cardId) return;
+      let acceptError: unknown;
       if (autoAccept && createdId) {
         try {
           await appService.acceptCard(createdId);
         } catch (error) {
-          await refreshOverview().catch(() => undefined);
-          if (submitSeq === flipSeqRef.current && sourceCardId === cardId) {
-            setFlipError(`反向卡草稿已保存，但加入复习队列失败：${normalizeError(error).message}；点击「加入复习队列」将直接启用已保存的草稿，不会重复建卡。`);
-          }
-          return;
+          acceptError = error;
         }
       }
-      if (submitSeq !== flipSeqRef.current || sourceCardId !== cardId) return;
       await refreshOverview();
       if (submitSeq !== flipSeqRef.current || sourceCardId !== cardId) return;
+      if (acceptError) {
+        setFlipError(`反向卡草稿已保存，但加入复习队列失败：${normalizeError(acceptError).message}；点击「加入复习队列」将直接启用已保存的草稿，不会重复建卡。`);
+        return;
+      }
       closeFlipModal();
       toast('success', '已创建反向卡', autoAccept ? '反向卡已加入复习队列。' : '反向卡已存为草稿，可稍后编辑并加入复习队列。');
     } catch (err) {
       if (submitSeq === flipSeqRef.current && sourceCardId === cardId) setFlipError(normalizeError(err).message);
     } finally {
-      if (submitSeq === flipSeqRef.current) setFlipBusy(false);
+      if (submitSeq === flipSeqRef.current && sourceCardId === cardId) setFlipBusy(false);
     }
   }
 
@@ -802,13 +802,18 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
             卡片库中已存在相似题面的反向卡，请确认是否仍需创建。
           </div>
         ) : null}
+        {flipCreatedCardId !== null ? (
+          <div className="flip-modal-dup" role="status">
+            反向卡草稿已保存。点击「加入复习队列」会启用这份草稿，不会重复创建；也可关闭后在卡片库编辑。
+          </div>
+        ) : null}
         <div className="flip-modal-fields">
           <label className="field">
             <span className="field-label">概念名称</span>
             <input
               className="input"
               value={flipConcept}
-              disabled={flipBusy}
+              disabled={flipBusy || flipCreatedCardId !== null}
               onChange={(event) => setFlipConcept(event.target.value)}
             />
           </label>
@@ -817,7 +822,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
             <textarea
               className="textarea"
               value={flipQuestion}
-              disabled={flipBusy}
+              disabled={flipBusy || flipCreatedCardId !== null}
               onChange={(event) => {
                 setFlipQuestion(event.target.value);
                 setFlipError(null);
@@ -829,7 +834,7 @@ export function CardDetailScreen({ cardId }: { cardId: string }) {
             <textarea
               className="textarea"
               value={flipAnswer}
-              disabled={flipBusy}
+              disabled={flipBusy || flipCreatedCardId !== null}
               onChange={(event) => {
                 setFlipAnswer(event.target.value);
                 setFlipError(null);

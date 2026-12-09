@@ -44,7 +44,32 @@ describe('parseBatchCards', () => {
     expect(parsed.items).toEqual([
       { conceptName: '反射', question: '法线在哪里？', answer: '入射点\n的垂线', tags: ['光学'] },
     ]);
-    expect(parseBatchCards('"GET, POST" , "请求方法"\n状态码,返回结果').items).toHaveLength(2);
+    expect(parseBatchCards('"GET, POST" , "请求方法"\n状态码,返回结果')).toMatchObject({
+      detectedFormat: 'csv',
+      items: [
+        { conceptName: 'GET, POST', question: 'GET, POST', answer: '请求方法' },
+        { conceptName: '状态码', question: '状态码', answer: '返回结果' },
+      ],
+    });
+  });
+
+  it('imports RFC-4180 CSV headers, quoted fields, escaped quotes, and multiline answers', () => {
+    const parsed = parseBatchCards(
+      '\uFEFF概念,问题,答案,标签\nHTTP,"GET, POST 是什么？","使用 ""GET"" 或 ""POST"" 获取资源。",网络;协议\n缓存,缓存是什么？,"保存响应，\n供后续使用。",web',
+    );
+    expect(parsed.detectedFormat).toBe('csv');
+    expect(parsed.items).toEqual([
+      { conceptName: 'HTTP', question: 'GET, POST 是什么？', answer: '使用 "GET" 或 "POST" 获取资源。', tags: ['网络', '协议'] },
+      { conceptName: '缓存', question: '缓存是什么？', answer: '保存响应，\n供后续使用。', tags: ['web'] },
+    ]);
+  });
+
+  it('skips unclosed CSV records and keeps tab-separated imports classified as TSV', () => {
+    const malformed = parseBatchCards('question,answer\nfirst,usable\nbroken,"unclosed');
+    expect(malformed.detectedFormat).toBe('csv');
+    expect(malformed.items).toEqual([{ conceptName: 'first', question: 'first', answer: 'usable' }]);
+    expect(malformed.skipped).toEqual([{ line: 3, reason: 'CSV 引号未闭合' }]);
+    expect(parseBatchCards('问题\t答案\nQ\tA').detectedFormat).toBe('tsv');
   });
 
   it('pairs Markdown headings and body while ignoring fenced heading-like lines', () => {

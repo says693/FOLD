@@ -55,18 +55,33 @@ describe('buildReversedCardDraft', () => {
     expect(buildReversedCardDraft({ conceptName: 'x', question: 'question', answer: ' ' }))
       .toEqual({ ok: false, error: '题目和答案都不能为空。' });
     expect(buildReversedCardDraft({ conceptName: 'x', question: '{{c1:: }}', answer: 'answer' }))
-      .toEqual({ ok: false, error: '题目或答案包含空的挖空占位，请先补充内容后再生成反向卡。' });
+      .toEqual({ ok: false, error: '题目或答案的挖空语法无效或内容为空，请检查配对的 {{…}} 和非空答案。' });
     expect(buildReversedCardDraft({ conceptName: 'x', question: '{{c1::answer}}', answer: '{{c1:: }}' }))
-      .toEqual({ ok: false, error: '题目或答案包含空的挖空占位，请先补充内容后再生成反向卡。' });
+      .toEqual({ ok: false, error: '题目或答案的挖空语法无效或内容为空，请检查配对的 {{…}} 和非空答案。' });
   });
 
   it.each(['{{}}', '{{   }}', '{{c1::}}', '{{c1::   }}', '{{c1::::hint}}'])(
     'rejects an empty or hint-only cloze in either field: %s', (cloze) => {
-      const expected = { ok: false, error: '题目或答案包含空的挖空占位，请先补充内容后再生成反向卡。' };
+      const expected = { ok: false, error: '题目或答案的挖空语法无效或内容为空，请检查配对的 {{…}} 和非空答案。' };
       expect(buildReversedCardDraft({ conceptName: 'x', question: cloze, answer: 'answer' })).toEqual(expected);
       expect(buildReversedCardDraft({ conceptName: 'x', question: 'question', answer: cloze })).toEqual(expected);
     },
   );
+
+  it.each([
+    '{{c1::{{c2::}}}}',
+    '{{c1::{{c2::foo}}}}',
+    '{{c1::foo',
+    'foo}}',
+    '{{::hint}}',
+  ])('rejects malformed or nested cloze syntax: %s', (question) => {
+    expect(buildReversedCardDraft({ conceptName: 'x', question, answer: 'answer' })).toMatchObject({ ok: false });
+  });
+
+  it('allows single braces in code and JSON text', () => {
+    expect(buildReversedCardDraft({ conceptName: 'x', question: 'What is { foo: 1 }?', answer: 'A plain object.' }))
+      .toMatchObject({ ok: true, draft: { question: 'A plain object.', answer: 'What is { foo: 1 }?' } });
+  });
 
   it('uses a fallback name, adds the reverse suffix once, and strips it on a double flip', () => {
     const create = (conceptName: string) => buildReversedCardDraft({ conceptName, question: 'q', answer: 'a' });
