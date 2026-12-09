@@ -147,7 +147,18 @@ class FoldAppService {
   private async ensureRecovered(): Promise<void> {
     if (this.recovered) return;
     this.recovered = true;
-    await this.repo.recoverInterruptedState();
+    try {
+      await this.repo.recoverInterruptedState();
+    } catch (error) {
+      // Do not lock the learner out of viewing/exporting backups when storage is full or read-only.
+      if (
+        error instanceof DomainError &&
+        (error.code === 'storage_write_failed' || error.code === 'storage_quota_exceeded')
+      ) {
+        return;
+      }
+      throw error;
+    }
   }
 
   async bootstrap(): Promise<Bootstrap> {

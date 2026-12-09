@@ -97,6 +97,31 @@ describe('fold-sm2e-1 scheduler math', () => {
     });
   });
 
+  it('makes "easy" schedule further out than "good" on the first step', () => {
+    for (const start of [
+      defaultScheduleState(),
+      { ease: 2.3, intervalDays: 1, reps: 0, lapses: 1, state: 'relearning' as const, dueOn: '2026-11-15' },
+    ]) {
+      const good = applyGrade(start, 2, '2026-11-15');
+      const easy = applyGrade(start, 3, '2026-11-15');
+      expect(good.intervalDays).toBe(1);
+      expect(easy.intervalDays).toBe(3);
+      // The second step keeps the earned interval instead of shrinking back to 3 days.
+      expect(applyGrade(easy, 2, easy.dueOn).intervalDays).toBeGreaterThan(easy.intervalDays);
+    }
+  });
+
+  it('keeps easy strictly longer than good for every review state', () => {
+    for (const reps of [1, 2, 3, 6]) {
+      for (const intervalDays of [1, 2, 3, 10, 40]) {
+        const state = { ease: 1.3, intervalDays, reps, lapses: 0, state: 'review' as const, dueOn: '2026-11-15' };
+        const good = applyGrade(state, 2, '2026-11-15').intervalDays;
+        const easy = applyGrade(state, 3, '2026-11-15').intervalDays;
+        if (good < 365) expect(easy).toBeGreaterThan(good);
+      }
+    }
+  });
+
   it('clamps ease within [1.3, 3.0] and interval within [1, 365]', () => {
     const lowEase = applyGrade(
       { ease: 1.35, intervalDays: 1, reps: 2, lapses: 2, state: 'relearning', dueOn: '2026-11-15' },

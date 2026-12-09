@@ -6,7 +6,7 @@
 
 本仓库沿用 `says693/tack` 的地址与提交历史。当前产品为 **折页 FOLD**，包名 `fold-study`，版本 `0.1.0`（开发中）。React 19 + TypeScript + Vite 8 + Zustand 构成单进程 Web 应用，生产构建与开发环境使用同一套领域规则、应用服务和浏览器仓储。
 
-- 学习数据统一保存在 IndexedDB（`fold-db`）；存储不可用时依次降级到 `localStorage`、内存。
+- 学习数据统一保存在 IndexedDB（`fold-db`）；启动时 IndexedDB 不可用才选用 `localStorage`，两者都不可用时使用内存并提示不会保存。后端在会话内固定，写入失败会报错而不是静默切换。多个标签页通过修订号（`fold:db:rev`）与 Web Locks 协调，不会互相覆盖。
 - BYOK 密钥保存在独立浏览器 `CredentialStore`，可选 `sessionStorage` 或 `localStorage`，不进入学习数据库或导出快照。同源脚本可访问浏览器凭据，不能将其视为系统密钥保险库。
 - 引导学习与工作台共享来源、概念、卡片、复习记录和 `fold-sm2e-1` 调度器。
 
@@ -56,7 +56,7 @@
 
 ## 离线、模型与数据
 
-PWA 外壳由 `public/manifest.webmanifest`、`public/sw.js` 和 `public/icon.svg` 提供。Manifest 使用 `standalone` 显示模式；`src/main.tsx` 仅在生产环境且 `!navigator.webdriver` 时注册 Service Worker。它只处理同源 `GET` 导航与静态资源，跳过 `POST` 及跨源 LLM 端点。先在线访问并缓存应用资源后，可离线打开已缓存外壳并使用本地学习数据。
+PWA 外壳由 `public/manifest.webmanifest`、`public/sw.js` 和 `public/icon.svg` 提供。Manifest 使用 `standalone` 显示模式；`src/main.tsx` 仅在生产环境且 `!navigator.webdriver` 时注册 Service Worker。它只处理同源 `GET` 导航与静态资源，跳过 `POST` 及跨源 LLM 端点。构建插件 `fold-sw-manifest`（`vite.config.ts`）把构建 ID 与全部 JS/CSS 块写入 `dist/sw.js`，首次在线访问后即预缓存所有页面，离线可打开任意页面并使用本地学习数据；发布新版本时自动替换旧缓存。
 
 `src/services/llm.ts` 统一接入 DeepSeek、OpenAI、OpenRouter、Ollama 和自定义 OpenAI 兼容 `/chat/completions` 端点，支持 SSE、请求取消与引文校验。浏览器直连需端点允许当前站点的 CORS；真实模型功能需要可用网络及对应配置。
 
@@ -80,7 +80,7 @@ npm run preview
 
 | 检查 | 命令与范围 |
 | --- | --- |
-| 单元测试 | `npm test` → `vitest run`：34 个测试文件、361 项测试（Wave 9 落地后的基线） |
+| 单元测试 | `npm test` → `vitest run`：34 个测试文件、374 项测试（存储可靠性修复后的基线） |
 | 类型检查 | `npm run typecheck` → `tsc --noEmit --pretty false`；启用 `strict`、`noUnusedLocals`、`noUnusedParameters` |
 | 生产构建 | `npm run build` → `tsc --noEmit && vite build` |
 | 端到端测试 | `npm run test:e2e` → `playwright test`：当前完整 Tier 1–5 基线为 146 项（Tier 1–4 为 140 项，Tier 5 为 6 项），对应 Phase C 提交 `7eccc26` |
@@ -88,3 +88,5 @@ npm run preview
 E2E 前先运行 `npm run build`。`playwright.config.ts` 在 `http://127.0.0.1:4173` 启动生产 `vite preview` 服务，读取 `dist/`；默认使用已安装的 Chrome，可通过 `PW_CHANNEL` 指定浏览器通道。
 
 Wave 1–9 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。Tier 1–5 的 146 项是 Phase C（提交 `7eccc26`）记录的最新完整验证基线，不代表 Wave 1–9 已完成全量 E2E 回归。
+
+2026-12-09 在 Wave 9 之后的代码上执行全量回归（Chromium，`timezoneId` 固定为 `Asia/Shanghai`）：146 项中 118 项通过、28 项失败。这 28 项在存储修复之前的提交 `4e33652` 上同样失败，主要原因是 Wave 1–9 改动了引导页流程、「手写卡片」按钮在页面上重复出现、移动端评级栏与朗读按钮重叠，需要后续更新用例或修复界面。

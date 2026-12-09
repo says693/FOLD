@@ -4,6 +4,15 @@
 
 当前包名 `fold-study`，版本 `0.1.0`，沿用 `says693/tack` 仓库和提交历史。
 
+### 存储可靠性、性能与离线修复
+
+- **多标签页不再互相覆盖**：整库快照原先缓存在每个标签页内且从不重读，两个标签页各自写回旧快照会整体抹掉对方的复习记录。现在每次提交写入后在 `localStorage`（`fold:db:rev`）发布修订号，读写前发现修订号变化即重读存储；写入通过 Web Locks（`fold-db-write`）跨标签页串行；其他标签页写入后界面经 `storage` 事件自动刷新。
+- **写入失败不再静默降级**：`createAutoDriver` 原先在 IndexedDB 一次写入失败后永久改写 `localStorage`、再失败则写内存，刷新后 IndexedDB 又读出旧快照，期间进度被无声丢弃。现在启动时选定一个后端并固定，写入失败抛出 `storage_write_failed` 由界面提示；IndexedDB 为空时会迁移旧版遗留在 `localStorage` 的快照。仅能使用内存存储时启动即提示「本次学习不会被保存」。
+- **性能**：`computeBlockedConcepts` 与复习候选构建从「每个概念扫描全部卡片 / 尝试」的 O(概念×卡片) 改为一次分组；只读查询不再对整库做 JSON 深拷贝，只拷贝返回结果（Vitest 下冻结缓存状态以保证读回调不写状态）；IndexedDB 写入去掉多余的一次整库拷贝。300 张卡模拟 60 天（2404 次复习）：`getOverview` 20.0 ms → 0.8 ms 且不再随数据增长，每轮复习 67.0 ms → 40.2 ms。
+- **数据库瘦身**：`confirm_review` 幂等记录不再永久保存整份 `overview`（重放时本就重新计算），并只保留 7 天；同一 attempt 的重复提交仍由复习记录兜底。上述模拟中数据库 7.34 MB → 4.85 MB。
+- **调度**：新卡与重学卡首次复习时「困难 / 正确 / 轻松」原先全部排到明天，评级无区分；现在「轻松」直接排到 3 天后，且任意状态下「轻松」严格长于「正确」。第二步不再把已获得的更长间隔压回 3 天；常规路径（首次「正确」后第二步 3 天）结果不变。
+- **离线 PWA**：`public/sw.js` 原先只预缓存 `index.html` 等 4 个文件，13 个按需加载页面只有在线打开过才可离线使用，且 `fold-shell-v1` 缓存名固定导致新版 Service Worker 从不安装、旧资源无限累积。现在构建插件 `fold-sw-manifest` 把本次构建 ID 与全部 JS/CSS 块写入 `dist/sw.js`：安装时预缓存全部页面，激活时清理旧版本缓存；带哈希的 `/assets/` 走缓存优先，字体进入跨版本保留的 `fold-fonts-v1` 缓存。
+
 ### Web-First 架构收敛
 
 - 提交 `4363740` 将实现收敛为 React 19 + TypeScript + Vite Web 应用，移除 Tauri/Rust、Cargo 与桌面运行依赖；当前运行无需 sidecar 或桌面二进制。
@@ -23,7 +32,7 @@
 
 ### 验证基线
 
-- `npm test`（Vitest）：34 个测试文件、361 项测试（Wave 9 落地后的基线）。
+- `npm test`（Vitest）：34 个测试文件、374 项测试（存储可靠性修复后的基线）。
 - `npm run typecheck`（`tsc --noEmit --pretty false`）：启用严格类型及未使用变量/参数检查。
 - `npm run build`：执行 `tsc --noEmit && vite build`。
 - `npm run test:e2e`（Playwright）：完整 Tier 1–5 验证基线为 146 项（Tier 1–4 为 140 项，Tier 5 为 6 项），位于 Phase C 提交 `7eccc26`。Wave 1–9 迭代期间以 `typecheck`、Vitest 和 `build` 作为快速门禁；优化定版后将统一执行全量 E2E 回归。

@@ -6,6 +6,7 @@ import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { CloudConsent } from '@/components/CloudConsent';
 import { ToastStack } from '@/components/ToastStack';
 import { Loading } from '@/components/ui';
+import { DB_REVISION_KEY } from '@/services/storage';
 import { useApp } from '@/store';
 
 function createLazyScreens() {
@@ -47,6 +48,17 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  // Another tab committed a write: the repository re-reads storage on its next access,
+  // so refresh the summary data shown here instead of displaying (and building on) stale state.
+  const refreshAll = useApp((s) => s.refreshAll);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === DB_REVISION_KEY && useApp.getState().ready) void refreshAll();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [refreshAll]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
